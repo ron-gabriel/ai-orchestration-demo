@@ -1,0 +1,13 @@
+node_modules/
+package-lock.json
+dist/
+build/
+*.log
+.env
+.env.local
+.DS_Store
+
+backend/data/state.json
+backend/data/state.db
+backend/data/*.sqlite
+backend/data/*.sqlite-journal
