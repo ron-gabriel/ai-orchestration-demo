@@ -1,0 +1,6 @@
+orderId,customerEmail,orderDate,totalAmount,status
+ORD-1001,alice.nguyen@example.com,2026-04-12,142.50,SHIPPED
+ORD-1002,bram.holst@example.com,2026-04-15,89.00,PENDING
+ORD-1003,c.ortega@example.com,2026-04-18,1240.75,SHIPPED
+ORD-1004,dmitri@example.io,2026-05-01,55.20,CANCELLED
+ORD-1005,esme.c@example.org,2026-05-09,318.40,DELIVERED

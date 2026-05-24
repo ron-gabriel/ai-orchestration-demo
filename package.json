@@ -1,0 +1,21 @@
+{
+  "name": "ai-orchestration-demo",
+  "private": true,
+  "version": "0.0.0",
+  "description": "A teaching demo for orchestrating multiple AI agents using a shared contract document.",
+  "workspaces": [
+    "shared",
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspaces --if-present",
+    "dev:backend": "npm run dev --workspace backend",
+    "dev:frontend": "npm run dev --workspace frontend",
+    "build": "npm run build --workspaces --if-present",
+    "verify": "echo \"The verifier runs as a sub-agent — see instructions/prompts/verifier.md\""
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
