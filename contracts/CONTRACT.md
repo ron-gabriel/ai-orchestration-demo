@@ -18,19 +18,28 @@ If you are the orchestrator and a `[LOCKED]` section needs to change to accommod
 
 ## §1 — Product summary  `[LOCKED]`
 
-A field-mapping + transformation-preview tool.
+A **CSV-to-HTTP-request mapping tool**. The app helps the user wire a tabular data source into an outbound HTTP API call by mapping CSV columns onto request fields.
 
-The UI has two side-by-side panels. The **left panel** lists *source fields* discovered from the bundled CSV files in `samples/`. The **right panel** lists *target fields* discovered from the bundled XSD files in `samples/`. The user drags a source field onto a target field to create a **mapping**. Mappings are rendered as SVG lines connecting the two fields.
+The user flow:
 
-**Cardinality rule.** Each source field maps to at most one target. A target field may receive many sources. Dragging from a source that already has a mapping **replaces** the previous mapping (silent replace, the backend returns 201 with the new mapping). There is no error response for "duplicate source"; replacement is the correct behavior.
+1. **Load a source dataset.** Either pick one of the bundled sample CSVs in `samples/` or upload their own CSV. The app parses the header row to derive a list of *source fields* (one per column) and keeps the row data in memory.
+2. **Load a target schema** (or skip this step). The schema describes the shape of the HTTP request body / query the user wants to build. Three ways to obtain it:
+   - **XSD upload** (or pick a bundled sample XSD). The app shallow-parses the top-level `<xs:element>` children of the first `<xs:complexType><xs:sequence>` into *target fields*.
+   - **JSON example upload.** The user uploads an example JSON object (NOT a JSON Schema document — just an example payload). The app reads the top-level keys as target field names and infers a coarse type from each value.
+   - **Manual mode.** No schema uploaded. The user adds target fields by name, one at a time. This is also the default state on a fresh boot.
+3. **Configure the endpoint.** The user enters a URL, picks a method (`GET` or `POST`), and adds zero or more HTTP headers (name + value).
+4. **Map fields.** The user drags a source field (left panel) onto a target field (right panel). Each drop creates or replaces a *mapping*. Mappings are rendered as SVG lines between the panels.
+5. **Prepare / execute.** The app shows a live preview of the prepared HTTP request (URL with query string for `GET`, JSON body for `POST`, plus headers) computed from one row of the source data. The user clicks **Send** to actually fire the request against the configured endpoint and see the live response.
 
-**Transformation rule.** Given the current mappings and one row of source data, the app produces a transformed record:
+**Cardinality rule.** Each source field maps to at most one target. A target field may receive many sources. Dragging from a source that already has a mapping **replaces** the previous mapping (silent replace; the backend returns 201 with the new mapping). There is no error response for "duplicate source"; replacement is the correct behavior.
 
-- For each target field with at least one source mapped to it: take the corresponding source values from the row, concatenate them with a single space separator (only relevant when multiple sources map to one target), and store under the target field's `name`.
-- Target fields with no mapped sources are **omitted** entirely from the output record.
-- No casting, no formatting, no expressions, no conditionals. Just copy/concat. (See §10 for what's deliberately out of scope.)
+**Value-composition rule.** When the request is prepared, each mapped target field's value is the source value(s) from the chosen row, concatenated with a single space when multiple sources map to that target. Target fields with no mapped sources are **omitted** from the prepared request entirely (no `null`, no empty string). No casting, no formatting, no expression language — just copy-and-concat.
 
-The **preview pane** below the two panels shows this transformation applied to the first 3 rows of each loaded source dataset, rendered as a JSON-shaped table (target field name → value).
+**Request shaping.**
+- `POST`: the prepared body is a flat JSON object `{ targetFieldName: value, ... }`. `Content-Type: application/json` is added automatically (the user's headers can override).
+- `GET`: the prepared URL has a query string `?targetFieldName=value&...` (RFC 3986 percent-encoded; spaces may encode as `%20` or `+`). No request body.
+
+The bundled samples are deliberately NOT 1:1: the CSVs have many columns; the XSDs and the suggested JSON shapes have fewer, differently-named fields, several of which require concatenation. Mapping is real work, not just dragging left-to-right.
 
 ---
 
@@ -40,17 +49,27 @@ Use these exact names everywhere. Synonyms are forbidden.
 
 | Concept | Canonical name | Type / format |
 |---|---|---|
-| A field from a source CSV | `SourceField` | TS interface, see §3 |
-| A field from a target XSD | `TargetField` | TS interface, see §3 |
-| A connection from a source to a target | `Mapping` | TS interface, see §3 |
-| Identifier for a source field | `sourceId` | `string` — format `"<dataset>.<fieldName>"`, e.g. `"customers.firstName"` |
-| Identifier for a target field | `targetId` | `string` — format `"<schema>.<fieldName>"`, e.g. `"Customer.givenName"` |
-| Identifier for a mapping | `id` (on `Mapping`) | `string` — UUID v4, server-generated |
-| The name a source CSV is loaded under | `dataset` | `string` — see §7 for exact values |
-| The name a target XSD root element is loaded under | `schema` | `string` — see §7 for exact values |
+| A column from the loaded CSV | `SourceField` | TS interface, see §3 |
+| A field in the target request | `TargetField` | TS interface, see §3 |
+| The loaded CSV as a whole (metadata + fields; rows live server-side) | `SourceDataset` | TS interface, see §3 |
+| The loaded target schema as a whole | `TargetSchema` | TS interface, see §3 |
+| A connection from a source field to a target field | `Mapping` | TS interface, see §3 |
+| One HTTP header (name + value) | `HttpHeader` | TS interface, see §3 |
+| HTTP method allowed for the user-configured endpoint | `HttpMethod` | `"GET" \| "POST"` |
+| The user-configured outbound endpoint | `EndpointConfig` | TS interface, see §3 |
+| Aggregate of all server state visible to the client | `AppState` | TS interface, see §3 |
+| The HTTP request the backend computed from a single CSV row | `PreparedRequest` | TS interface, see §3 |
+| The result of actually firing a `PreparedRequest` at the user's endpoint | `ExecutionResult` | TS interface, see §3 |
+| Identifier for a source field | `sourceId` (on `Mapping`); `id` (on `SourceField`) | `string` — format `"<datasetName>.<columnName>"` exactly as it appears in the CSV header, e.g. `"customers.first_name"` |
+| Identifier for a target field (XSD or JSON source) | `targetId` (on `Mapping`); `id` (on `TargetField`) | `string` — format `"<schemaName>.<fieldName>"`, e.g. `"Customer.displayName"` |
+| Identifier for a manually-added target field | `id` (on `TargetField`) | `string` — UUID v4 (server-generated) |
+| Identifier for a mapping | `id` (on `Mapping`) | `string` — UUID v4 (server-generated) |
+| Where a target field came from | `source` (on `TargetField` and `TargetSchema`) | `"xsd" \| "json" \| "manual"` |
+| The name a source CSV is loaded under | `dataset` (on `SourceField`); `name` (on `SourceDataset`) | `string` — for bundled samples see §7; for uploads, the filename without extension |
+| The name a target schema is loaded under | `schema` (on `TargetField`); `name` (on `TargetSchema`) | `string` — for bundled XSDs see §7; for uploads, filename without extension; in manual mode the literal `"manual"` |
 
-**Forbidden synonyms** (do not invent these — if you see one, replace it):
-`source_field`, `srcId`, `input_field`, `from_field`, `csv_field`, `targetField` (un-camelcased), `dest_field`, `to_field`, `xsd_field`, `link`, `connection`, `association`, `mapping_id` (use `id`), `dataset_name`, `schema_name`.
+**Forbidden synonyms** (do not invent these — if you see one in code, replace it):
+`source_field`, `srcId`, `input_field`, `from_field`, `csv_field`, `targetField` (un-camelcased), `dest_field`, `to_field`, `xsd_field`, `link`, `connection`, `association`, `mapping_id` (use `id`), `dataset_name`, `schema_name`, `endpointConfig` (the type IS `EndpointConfig` — but property/variable names use `endpoint`), `requestConfig`, `apiCall`, `apiRequest`, `headerList`, `headerArray` (use `headers`).
 
 ---
 
@@ -59,35 +78,78 @@ Use these exact names everywhere. Synonyms are forbidden.
 The file `shared/src/types.ts` must export **exactly** these types, character-for-character. The shared-types agent copies them verbatim; backend and frontend import them via `@demo/shared`.
 
 ```ts
+export type HttpMethod = "GET" | "POST";
+
+export type TargetFieldSource = "xsd" | "json" | "manual";
+
 export interface SourceField {
-  id: string;
-  dataset: string;
-  name: string;
+  id: string;            // "<datasetName>.<columnName>", e.g. "customers.first_name"
+  dataset: string;       // dataset name, e.g. "customers"
+  name: string;          // CSV column header, verbatim
   sampleValue: string | null;
 }
 
+export interface SourceDataset {
+  name: string;          // dataset name (sample name or uploaded filename without extension)
+  rowCount: number;      // number of data rows (header excluded)
+  fields: SourceField[]; // ordered as the CSV columns
+}
+
 export interface TargetField {
-  id: string;
-  schema: string;
-  name: string;
-  xsdType: string;
-  required: boolean;
+  id: string;            // "xsd"/"json": "<schemaName>.<fieldName>". "manual": UUID v4.
+  source: TargetFieldSource;
+  schema: string;        // schema name; literal "manual" when source === "manual"
+  name: string;          // field name as it should appear in the prepared request
+  fieldType: string | null; // xsd: the xs:type (e.g. "xs:string"). json: inferred JS type ("string" | "number" | "boolean" | "null" | "object" | "array"). manual: null.
+  required: boolean;     // xsd: true if minOccurs absent or >= 1. json/manual: false.
+}
+
+export interface TargetSchema {
+  source: TargetFieldSource;
+  name: string;          // schema name; literal "manual" when source === "manual"
+  fields: TargetField[]; // ordered as in source schema, or insertion order for manual
 }
 
 export interface Mapping {
-  id: string;
-  sourceId: string;
-  targetId: string;
-  createdAt: string;
+  id: string;            // UUID v4, server-generated
+  sourceId: string;      // SourceField.id
+  targetId: string;      // TargetField.id
+  createdAt: string;     // ISO-8601 UTC
 }
 
-export interface MappingState {
-  sources: SourceField[];
-  targets: TargetField[];
+export interface HttpHeader {
+  name: string;
+  value: string;
+}
+
+export interface EndpointConfig {
+  url: string;           // empty string on fresh boot — the frontend may render a placeholder
+  method: HttpMethod;
+  headers: HttpHeader[];
+}
+
+export interface AppState {
+  dataset: SourceDataset | null; // null when no dataset is loaded
+  schema: TargetSchema;          // never null — defaults to { source: "manual", name: "manual", fields: [] }
   mappings: Mapping[];
+  endpoint: EndpointConfig;      // never null — defaults to { url: "", method: "POST", headers: [] }
 }
 
-export type TransformedRow = Record<string, string>;
+export interface PreparedRequest {
+  method: HttpMethod;
+  url: string;                       // for GET: includes the query string. for POST: bare URL.
+  headers: Record<string, string>;   // includes user-configured headers; for POST, "Content-Type": "application/json" is added unless the user already set it (case-insensitive)
+  body: string | null;               // POST: JSON-stringified body. GET: null.
+  rowIndex: number;                  // which row of the dataset this request was prepared from (0-based)
+}
+
+export interface ExecutionResult {
+  request: PreparedRequest;
+  response: {
+    status: number;  // HTTP status code from the endpoint; 0 when the request failed before a response was received (DNS, connect refused, timeout, etc.)
+    body: string;    // raw response body as text; on transport failure this is the error message
+  };
+}
 
 export type ApiEnvelope<T> =
   | { data: T }
@@ -106,27 +168,100 @@ Neither the backend nor the frontend may redefine these types locally. They must
 
 ## §4 — REST API contract  `[LOCKED]`
 
-Backend runs on `http://localhost:4000`. Frontend dev server runs on `http://localhost:5173` (Vite default). CORS on the backend allows origin `http://localhost:5173` and the methods `GET`, `POST`, `DELETE`.
+Backend runs on `http://localhost:4000`. Frontend dev server runs on `http://localhost:5173` (Vite default). CORS on the backend allows origin `http://localhost:5173` and the methods `GET`, `POST`, `PUT`, `DELETE`.
 
-All responses use the envelope `ApiEnvelope<T>` (see §3). Successful responses set HTTP status as documented; error responses use a 4xx/5xx status and the `{ error: ... }` shape with `code` (a stable machine-readable string like `"INVALID_BODY"`) and `message` (human-readable).
+All responses use the envelope `ApiEnvelope<T>` (see §3). Successful responses set HTTP status as documented; error responses use a 4xx/5xx status and the `{ error: ... }` shape with `code` (a stable machine-readable string like `"INVALID_BODY"`) and `message` (human-readable). **Exception:** `204 No Content` responses have no body at all (envelope-free, per HTTP spec). Also exception: `GET /api/_echo` and `POST /api/_echo` are diagnostic endpoints that do NOT use the envelope (see below).
 
 ### Endpoints
 
-| Method | Path | Request body | Success status | Success response (data shape) |
+| Method | Path | Request body | Success status | Success response (`data` shape) |
 |---|---|---|---|---|
-| `GET` | `/api/state` | — | 200 | `MappingState` |
-| `GET` | `/api/sources` | — | 200 | `SourceField[]` |
+| `GET` | `/api/state` | — | 200 | `AppState` |
+| `POST` | `/api/dataset` | see below | **201** | `SourceDataset` |
+| `DELETE` | `/api/dataset` | — | **204** | *no body* |
+| `GET` | `/api/sources` | — | 200 | `SourceField[]` (empty array when no dataset loaded) |
+| `POST` | `/api/schema` | see below | **201** | `TargetSchema` |
+| `DELETE` | `/api/schema` | — | **204** | *no body* (resets schema to manual empty) |
 | `GET` | `/api/targets` | — | 200 | `TargetField[]` |
+| `POST` | `/api/targets` | `{ name: string }` | **201** | `TargetField` (manual mode only) |
+| `DELETE` | `/api/targets/:id` | — | **204** | *no body* (manual mode only; also deletes any mappings pointing at it) |
 | `GET` | `/api/mappings` | — | 200 | `Mapping[]` |
-| `POST` | `/api/mappings` | `{ sourceId: string, targetId: string }` | **201** | `Mapping` (the created or replacing mapping) |
+| `POST` | `/api/mappings` | `{ sourceId: string, targetId: string }` | **201** | `Mapping` |
 | `DELETE` | `/api/mappings/:id` | — | **204** | *no body* |
 | `DELETE` | `/api/mappings` | — | **204** | *no body* (clears all mappings) |
-| `GET` | `/api/preview?dataset=<name>&rows=<n>` | — | 200 | `TransformedRow[]` |
+| `GET` | `/api/endpoint` | — | 200 | `EndpointConfig` |
+| `PUT` | `/api/endpoint` | `EndpointConfig` | 200 | `EndpointConfig` (the saved value) |
+| `POST` | `/api/prepare?row=<n>` | — | 200 | `PreparedRequest` |
+| `POST` | `/api/execute?row=<n>` | — | 200 | `ExecutionResult` |
+| `GET` | `/api/_echo` | — | 200 | **envelope-free** echo JSON (see below) |
+| `POST` | `/api/_echo` | any | 200 | **envelope-free** echo JSON (see below) |
 
 ### Specific semantics
 
-- **`POST /api/mappings`** — if a `Mapping` already exists for the provided `sourceId`, the backend **deletes the old mapping and creates a new one** (silent replace). Returns 201 with the *new* mapping. Do not return 409. Do not return the old mapping. Validate that `sourceId` and `targetId` both exist in the loaded sources/targets; if not, return 400 with `code: "UNKNOWN_FIELD"`.
-- **`GET /api/preview`** — `dataset` must match a loaded source dataset (see §7); if missing or unknown, return 400 with `code: "UNKNOWN_DATASET"`. `rows` is an integer between 1 and 10; default is 3; out-of-range values clamp to the boundary. The keys of each `TransformedRow` are target field `name`s (not `targetId`s) — e.g. `givenName`, not `Customer.givenName`. Unmapped target fields are omitted from each row entirely. Multiple sources mapped to the same target are concatenated with a single space.
+#### `POST /api/dataset`
+Two acceptable request shapes:
+- `Content-Type: application/json` with body `{ "useSample": "customers" | "orders" }` — loads the corresponding bundled CSV from `samples/`.
+- `multipart/form-data` with a `file` part whose filename ends in `.csv`. The dataset `name` is the filename without extension; non-`[a-zA-Z0-9_-]` characters are replaced with `_`.
+
+Errors: `400 INVALID_BODY` if neither shape matches; `400 UNKNOWN_SAMPLE` if `useSample` is not a known sample name; `400 EMPTY_CSV` if the CSV has no header row.
+
+Side effect: replaces any previously-loaded dataset. Mappings whose `sourceId` no longer matches any loaded source field are dropped silently (see "On boot" in §6 — same rule applies).
+
+#### `POST /api/schema`
+Two acceptable request shapes:
+- `Content-Type: application/json` with body `{ "useSample": "customer" | "order" }` — loads the bundled XSD from `samples/`. Resulting `source` is `"xsd"`.
+- `multipart/form-data` with parts `file` (the uploaded schema) and `kind` (the literal string `"xsd"` or `"json"`).
+  - `kind=xsd`: parse the XSD per §7. Resulting `source` is `"xsd"`.
+  - `kind=json`: parse the file as a JSON object. Each top-level key becomes one `TargetField` whose `name` is the key, whose `fieldType` is the JS-side type of the value (`"string" | "number" | "boolean" | "null" | "object" | "array"`), whose `required` is `false`, and whose `id` is `"<schemaName>.<key>"`. Schema `name` = filename without extension (sanitized as in dataset upload) or `"request"` if missing.
+
+Errors: `400 INVALID_BODY`, `400 UNKNOWN_SAMPLE`, `400 UNKNOWN_KIND`, `400 INVALID_SCHEMA` (parse failure).
+
+Side effect: replaces any previously-loaded schema. Mappings whose `targetId` no longer matches any loaded target field are dropped silently.
+
+#### `DELETE /api/schema`
+Resets `schema` to `{ source: "manual", name: "manual", fields: [] }`. Mappings that pointed at the prior schema's fields are dropped silently.
+
+#### `POST /api/targets`
+Allowed only when `schema.source === "manual"`. Otherwise returns `400 MANUAL_ONLY`. On success: appends a new `TargetField` with a server-generated UUID `id`, `source: "manual"`, `schema: "manual"`, `fieldType: null`, `required: false`, and the supplied `name`. The new field is appended to `schema.fields`.
+
+Validation: `name` must be a non-empty string of length ≤ 100; otherwise `400 INVALID_BODY`.
+
+#### `DELETE /api/targets/:id`
+Allowed only when the matched field has `source === "manual"`. Otherwise `400 MANUAL_ONLY`. If no field matches, `404 NOT_FOUND`. On success: removes the field from `schema.fields` AND deletes any mapping whose `targetId` equals this id.
+
+#### `POST /api/mappings`
+If a `Mapping` already exists with the provided `sourceId`, the backend **deletes the old mapping and creates a new one** (silent replace). Returns `201` with the new mapping. Do NOT return 409. Validate that both `sourceId` and `targetId` exist; otherwise `400 UNKNOWN_FIELD`. Returns `400 NO_DATASET` if no dataset is loaded (no source fields can possibly exist).
+
+#### `PUT /api/endpoint`
+Replaces the entire `EndpointConfig`. Validates: `url` is a string (may be empty — empty signals "not yet configured" and is allowed for partial-fill UX); `method` is `"GET"` or `"POST"`; `headers` is an array of `{ name: string, value: string }` with non-empty `name`s. Otherwise `400 INVALID_BODY`.
+
+#### `POST /api/prepare?row=<n>` and `POST /api/execute?row=<n>`
+The `row` query parameter is an integer in `[0, dataset.rowCount - 1]`. If missing, defaults to `0`. Out-of-range values are clamped to the boundary. If no dataset is loaded, both return `400 NO_DATASET`. If `endpoint.url` is empty, both return `400 NO_ENDPOINT_URL`.
+
+Preparation algorithm (used by both):
+1. Take row `n` of the dataset.
+2. For each `TargetField`, find all mappings with `targetId === field.id`. If none, skip the field. Otherwise: for each such mapping, look up the row value at `SourceField.name`. Concatenate values (in mapping-creation order) with a single space.
+3. Build the request:
+   - `headers`: start from the user-configured `headers` (as a `Record<string, string>` — duplicate `name`s, last write wins, case-insensitive comparison). If method is `POST` and the headers do NOT already contain a key whose lowercased name is `content-type`, add `"Content-Type": "application/json"`.
+   - For `POST`: `body` is the JSON.stringify of the assembled `{ [targetField.name]: value }` object (target fields preserved in `schema.fields` order). `url` is the bare endpoint URL.
+   - For `GET`: `body` is `null`. `url` is the endpoint URL with `?key=value&...` appended, percent-encoded via `encodeURIComponent`. If the assembled object is empty (no mappings produced values), `url` has no `?` suffix at all.
+
+For `/api/execute`: after preparing the request, actually fire it (e.g. via Node 20+'s global `fetch`). Capture status and response body text. On transport failure (`fetch` threw), return `response: { status: 0, body: <error message string> }` and still respond `200` with the envelope.
+
+#### `GET /api/_echo` and `POST /api/_echo`
+Diagnostic endpoint used by the verifier and by users testing locally without an external API. These are the **only** endpoints that bypass the `ApiEnvelope`. They respond `200` with bare JSON:
+
+```json
+{
+  "method": "<request method>",
+  "url": "<full request url including query string>",
+  "query": { /* parsed query params as a flat string-valued object */ },
+  "headers": { /* request headers as a flat string-valued object */ },
+  "body": "<raw request body as a string, or empty string for GET>"
+}
+```
+
+Use it as a target URL when you want to confirm what the app would send without hitting a real API.
 
 ---
 
@@ -137,24 +272,27 @@ Each agent owns ONLY the files listed under its ownership block. Do not create f
 ### Backend agent owns:
 ```
 backend/
-  package.json                          # add real deps (and any DB driver from §6) here
+  package.json                          # add real deps (express, cors, uuid, multer for multipart) here
   tsconfig.json
   src/
     index.ts                            # express app bootstrap, listens on :4000
     routes/
       state.ts                          # GET /api/state
-      sources.ts                        # GET /api/sources
-      targets.ts                        # GET /api/targets
+      dataset.ts                        # POST /api/dataset, DELETE /api/dataset, GET /api/sources
+      schema.ts                         # POST /api/schema, DELETE /api/schema, GET /api/targets, POST /api/targets, DELETE /api/targets/:id
       mappings.ts                       # GET / POST / DELETE /api/mappings, DELETE /api/mappings/:id
-      preview.ts                        # GET /api/preview
+      endpoint.ts                       # GET /api/endpoint, PUT /api/endpoint
+      execute.ts                        # POST /api/prepare, POST /api/execute
+      echo.ts                           # GET /api/_echo, POST /api/_echo
+    parse/
+      csv.ts                            # parse CSV text -> { fields: SourceField[], rows: string[][] }
+      xsd.ts                            # parse XSD text -> TargetField[]
+      json-example.ts                   # parse JSON example -> TargetField[]
+    prepare/
+      build-request.ts                  # pure function: (state, rowIndex) => PreparedRequest
     storage/
-      index.ts                          # exports a `Storage` interface and the chosen implementation (see §6)
-      <implementation>.ts               # exactly one of: file-json.ts | sql.ts (named per §6 choice)
-    samples/
-      load-csv.ts                       # reads samples/*.csv and returns SourceField[]
-      load-xsd.ts                       # reads samples/*.xsd and returns TargetField[]
-    transform/
-      preview.ts                        # pure function: (rows, mappings, targets) => TransformedRow[]
+      index.ts                          # AppState load / save, atomic write per §6
+    state.ts                            # in-memory AppState singleton + helpers (loadFromDisk, persist)
   data/
     (storage files write here at runtime — see §6)
 ```
@@ -168,18 +306,23 @@ frontend/
   index.html
   src/
     main.tsx                            # mounts <App/>
-    App.tsx                             # top-level layout: two panels + preview pane
+    App.tsx                             # top-level layout per §8.3
     components/
-      SourcePanel.tsx                   # left panel
-      TargetPanel.tsx                   # right panel
-      MappingLines.tsx                  # SVG overlay
-      PreviewPane.tsx                   # below panels
+      EndpointBar.tsx                   # URL + method + headers editor + Send button
+      HeadersEditor.tsx                 # rows of name/value inputs with add/remove
+      DatasetControls.tsx               # "load sample", "upload CSV", "clear" + status
+      SchemaControls.tsx                # "load sample XSD", "upload XSD", "upload JSON", "clear" + status
+      SourcePanel.tsx                   # left panel, draggable source field cards
+      TargetPanel.tsx                   # right panel, drop-target cards + manual-add input when applicable
+      MappingLines.tsx                  # SVG overlay between panels
+      OutputPane.tsx                    # Prepared Request preview + Response (after Send)
+      ManualTargetInput.tsx             # inline input shown in TargetPanel when schema.source === "manual"
     api/
-      client.ts                         # fetch wrappers around §4 endpoints; unwraps the ApiEnvelope
+      client.ts                         # fetch wrappers around §4 endpoints; unwraps ApiEnvelope
     state/
-      useMappings.ts                    # custom hook(s) for mapping state
+      useAppState.ts                    # custom hook(s) holding AppState + dispatchers
     styles/
-      tokens.css                        # CSS variables from §8.1 (filled by orchestrator) + look-feel tokens
+      tokens.css                        # CSS variables from §8.1 (filled by orchestrator) + §8.2 (filled by frontend agent)
       global.css                        # base styles
 ```
 
@@ -194,81 +337,74 @@ shared/
 ```
 
 ### Verifier agent owns:
-- No source-code files. The verifier may run commands (npm scripts, curl), read all files in the repo to perform checks, and may **patch** any file in the three blocks above to bring it into compliance with the contract. The verifier must not modify CONTRACT.md.
+- No source-code files. The verifier may run commands (npm scripts, curl), read all files in the repo to perform checks, and may **patch** any file in the three blocks above to bring it into compliance with the contract. The verifier must not modify CONTRACT.md and must not modify anything under `samples/`.
 
 ---
 
-## §6 — Storage  `[FILLABLE: storage choice — file OR sql; if sql, fill provider/driver/connection]`
+## §6 — Storage  `[LOCKED]`
 
-**Orchestrator instructions:** the user chose **ONE** of the two top-level subsections below. Delete the unchosen subsection entirely (heading and body). If the user chose `SQL DB`, fill in the `<<<...>>>` placeholders inside §6.B and remove the unused dialect notes.
+The backend persists the entire `AppState` (dataset including its in-memory rows, schema, mappings, endpoint) to **`backend/data/state.json`**.
 
-### §6.A — File-based JSON storage
+**Persisted shape.** The wire `SourceDataset` does not include row data (rows are server-side only), but the persisted state DOES — so the on-disk JSON has an extra `rows` array alongside the dataset:
 
-The backend persists `MappingState` to `backend/data/state.json`. On startup, the backend creates this file if it doesn't exist (initial content: `{"sources":[],"targets":[],"mappings":[]}` — sources/targets are populated from the sample files on each boot, mappings are loaded from disk).
+```json
+{
+  "dataset": {
+    "name": "customers",
+    "rowCount": 5,
+    "fields": [ /* SourceField[] */ ],
+    "rows": [ ["CUST-1001", "Alice", ...], ["CUST-1002", "Bram", ...], ... ]
+  },
+  "schema": { /* TargetSchema */ },
+  "mappings": [ /* Mapping[] */ ],
+  "endpoint": { /* EndpointConfig */ }
+}
+```
+
+When `dataset` is `null` (no dataset loaded), the on-disk value is `null` and there are no `rows`.
 
 **Atomic write.** Every write must be: (1) serialize the new state to JSON, (2) write to `backend/data/state.json.tmp`, (3) `fs.rename` the temp file over the real file. Never write to `state.json` directly. This avoids corruption if the process dies mid-write.
 
-**On boot:** re-load sources from CSVs and targets from XSDs (these are not persisted — they're derived from the sample files). Load `mappings` from `state.json` if it exists. If a mapping's `sourceId` or `targetId` no longer exists in the loaded sources/targets, drop that mapping silently.
+**On boot.**
+- If `backend/data/state.json` exists: load it. Drop any mapping whose `sourceId` or `targetId` no longer matches a loaded field (defensive: should not happen if the file is well-formed, but absorbs hand-edits).
+- If it does not exist: initialize to defaults — `dataset: null`, `schema: { source: "manual", name: "manual", fields: [] }`, `mappings: []`, `endpoint: { url: "", method: "POST", headers: [] }`. The file is created on the first state-mutating request.
 
-### §6.B — SQL database storage
-
-**Provider:** `<<<PROVIDER>>>` (e.g., Postgres, MySQL, SQL Server, SQLite, …)
-**npm driver:** `<<<DRIVER_PACKAGE>>>` (e.g., `pg`, `mysql2`, `mssql`, `better-sqlite3`, …) — the backend agent installs this in `backend/package.json`.
-**Connection:** `<<<CONNECTION_METHOD>>>` (e.g., `DATABASE_URL` env var with a standard connection string; or for SQLite a local file at `backend/data/state.db`). Document the exact env var name(s) or file path here so the backend agent and the user agree.
-**Migration:** the backend creates the schema on first boot if the tables don't exist (idempotent `CREATE TABLE IF NOT EXISTS` or equivalent for the dialect).
-
-**Schema** (column names are LOCKED; column types are written below in ANSI-portable form and the backend agent adapts to the dialect — e.g. `NVARCHAR` for SQL Server, `TEXT` for SQLite/Postgres, `VARCHAR(255)` for MySQL):
-
-```sql
-CREATE TABLE sources (
-  id           VARCHAR(255) PRIMARY KEY,   -- format: "<dataset>.<fieldName>"
-  dataset      VARCHAR(255) NOT NULL,
-  name         VARCHAR(255) NOT NULL,
-  sample_value TEXT NULL
-);
-
-CREATE TABLE targets (
-  id        VARCHAR(255) PRIMARY KEY,      -- format: "<schema>.<fieldName>"
-  schema    VARCHAR(255) NOT NULL,
-  name      VARCHAR(255) NOT NULL,
-  xsd_type  VARCHAR(255) NOT NULL,
-  required  BOOLEAN NOT NULL                -- if dialect lacks BOOLEAN use 0/1 INTEGER
-);
-
-CREATE TABLE mappings (
-  id         VARCHAR(36) PRIMARY KEY,       -- UUID v4
-  source_id  VARCHAR(255) NOT NULL,
-  target_id  VARCHAR(255) NOT NULL,
-  created_at TIMESTAMP NOT NULL             -- ISO-8601 string in UTC; if dialect lacks TIMESTAMP use VARCHAR(40)
-);
-```
-
-**Column ↔ TypeScript mapping.** When loading from the DB, convert `snake_case` columns to the `camelCase` field names in §3 (`sample_value` → `sampleValue`, `xsd_type` → `xsdType`, `source_id` → `sourceId`, `target_id` → `targetId`, `created_at` → `createdAt`). The wire format (JSON sent to the frontend) is always camelCase per §3.
-
-**On boot:** sources and targets are derived from sample files on each boot (the `sources` and `targets` tables exist for completeness but are TRUNCATED and rewritten at boot — the sample files are authoritative). Only `mappings` is durable user data. Dropped-mapping rule from §6.A also applies: if a mapping references an unknown sourceId/targetId after sample-file load, delete it.
+**No SQL option.** This version of the demo persists only to a local JSON file. (Adding a SQL backend later would require schema design for the dataset rows, which is out of scope for the demo.)
 
 ---
 
 ## §7 — Sample data  `[LOCKED]`
 
-The repo ships with 4 files in `samples/`. The backend loads them at boot.
+The repo ships with 4 files in `samples/`. They are bundled fixtures: the backend reads them only when the client explicitly requests a sample (via `{ "useSample": "<name>" }`) — never on startup.
 
-| File | Load as `dataset` / `schema` | Field source |
+| File | `useSample` value | Loaded as |
 |---|---|---|
-| `samples/customers.csv` | dataset = `"customers"` | each header → one `SourceField` with `id = "customers.<header>"` |
-| `samples/orders.csv` | dataset = `"orders"` | each header → one `SourceField` with `id = "orders.<header>"` |
-| `samples/customer.xsd` | schema = `"Customer"` | each `<xs:element>` child of `<xs:complexType><xs:sequence>` → one `TargetField` with `id = "Customer.<elementName>"` |
-| `samples/order.xsd` | schema = `"Order"` | each `<xs:element>` child of `<xs:complexType><xs:sequence>` → one `TargetField` with `id = "Order.<elementName>"` |
+| `samples/customers.csv` | `"customers"` | `SourceDataset` with `name = "customers"` |
+| `samples/orders.csv` | `"orders"` | `SourceDataset` with `name = "orders"` |
+| `samples/customer.xsd` | `"customer"` | `TargetSchema` with `name = "Customer"`, `source = "xsd"` |
+| `samples/order.xsd` | `"order"` | `TargetSchema` with `name = "Order"`, `source = "xsd"` |
 
-For each `SourceField`, `sampleValue` is the value from the **first non-empty data row** of the CSV (a `string`, exactly as it appears in the file). If the CSV has no data rows, `sampleValue` is `null`.
+**Sources are deliberately wider than targets.** `customers.csv` has 15 columns; `customer.xsd` defines 8 target fields. Several target fields require concatenation (e.g. `displayName` = `first_name + " " + last_name`, `addressBlock` = `street_address + " " + city + " " + state + " " + postal_code`), several others have no obvious 1:1 source (e.g. `contactEmail` is one of `email_primary` or `email_secondary` — both are valid mappings, and mapping both produces a space-joined concat). Some source columns have no target at all. This is the test case for "real mapping work."
 
-For each `TargetField`: `xsdType` is the `type` attribute of the `<xs:element>` (e.g., `"xs:string"`, `"xs:date"`, `"xs:decimal"`). `required` is `true` if `minOccurs` is absent or `>= 1`, `false` if `minOccurs="0"`.
+### CSV parsing rules
+- UTF-8, comma-delimited. The samples do not exercise quoted-comma fields; the backend agent may use a lightweight library (`papaparse`, `csv-parse`, etc.) or hand-roll a parser, as long as the sample files parse correctly.
+- Header row is the first row. Every header cell becomes one `SourceField` whose `name` is the header verbatim and whose `id` is `"<datasetName>.<header>"`.
+- `sampleValue` is the value of that column in the **first non-empty data row** (a `string`, exactly as it appears, no trimming beyond what CSV parsing already does). If the CSV has no data rows, `sampleValue` is `null`.
+- `SourceDataset.rowCount` excludes the header row.
 
-XSD parsing is **shallow** — only the top-level `<xs:element>` children of the first `<xs:complexType><xs:sequence>` are read. No nested complex types, no attributes, no choice/all/group constructs. This is by design (see §10).
+### XSD parsing rules (shallow)
+- Read only the top-level `<xs:element>` children of the first `<xs:complexType><xs:sequence>` inside the document's root element. Nested complex types, attributes, `<xs:choice>`, `<xs:all>`, `<xs:group>`, and substitution groups are all **ignored**.
+- For each such `<xs:element>`: `name` is the `name` attribute. `fieldType` is the `type` attribute (e.g. `"xs:string"`, `"xs:date"`). `required` is `true` if `minOccurs` is absent or `>= 1`, `false` if `minOccurs="0"`.
+- `id` is `"<schemaName>.<name>"`. `schemaName` is the `name` attribute of the root element (e.g. `Customer`, `Order`).
+
+### JSON example parsing rules
+- The upload is parsed as JSON. Must be a non-null object (NOT an array, NOT a primitive). Otherwise `400 INVALID_SCHEMA`.
+- Each top-level key becomes one `TargetField`. `name` = the key. `fieldType` = `typeof value` extended: `"string" | "number" | "boolean" | "null" | "object" | "array"` (use `Array.isArray` and `value === null` checks). `required` = `false` always.
+- `id` is `"<schemaName>.<key>"`. `schemaName` = uploaded filename without extension (sanitized: non-`[a-zA-Z0-9_-]` → `_`); if no filename, the literal `"request"`.
 
 ---
 
-## §8 — Visual design  `[FILLABLE: §8.1 colors and §8.2 look-and-feel only — §8.3 is LOCKED]`
+## §8 — Visual design  `[FILLABLE: §8.1 colors and §8.2 look-and-feel only — §8.3 layout is LOCKED]`
 
 ### §8.1 — Color tokens  `[FILLABLE]`
 
@@ -276,9 +412,9 @@ XSD parsing is **shallow** — only the top-level `<xs:element>` children of the
 
 ```css
 :root {
-  --color-primary:   <<<HEX>>>;   /* main action color: drag highlight, mapping lines, primary buttons */
-  --color-secondary: <<<HEX>>>;   /* secondary accents: target panel header, selected mapping */
-  --color-tertiary:  <<<HEX>>>;   /* tertiary accents: source panel header, preview borders */
+  --color-primary:   <<<HEX>>>;   /* main action color: Send button, drag highlight, mapping lines, primary buttons */
+  --color-secondary: <<<HEX>>>;   /* secondary accents: target panel header, selected mapping line */
+  --color-tertiary:  <<<HEX>>>;   /* tertiary accents: source panel header, output-pane borders */
   --color-bg:        <<<HEX>>>;   /* page background */
   --color-text:      <<<HEX>>>;   /* primary text */
   --color-line:      <<<HEX>>>;   /* default (unselected) mapping line color in the SVG overlay */
@@ -289,17 +425,18 @@ XSD parsing is **shallow** — only the top-level `<xs:element>` children of the
 
 The orchestrator writes ONE paragraph here that paraphrases the user's described visual mood (e.g., "minimal/flat", "playful/rounded", "terminal/monospace", "brutalist").
 
-`<<<LOOK_AND_FEEL_PARAGRAPH>>>`
+<<<LOOK_AND_FEEL_PARAGRAPH>>>
 
-The frontend agent must translate that paragraph into concrete CSS values and add them to `tokens.css` alongside §8.1, using these variable names (always present, always filled by the frontend agent):
+The frontend agent must translate that paragraph into concrete CSS values and add the following nine variables to `:root` in `tokens.css` alongside §8.1. All nine must be present and non-empty.
 
 ```css
 :root {
   --radius-sm:    /* e.g., 0px for brutalist, 4px for minimal, 12px for playful */;
   --radius-md:    /* larger version of the same */;
-  --font-family:  /* e.g., 'Inter, system-ui, sans-serif' or 'JetBrains Mono, monospace' */;
+  --font-family:  /* primary UI font, e.g., 'Inter, system-ui, sans-serif' */;
+  --font-mono:    /* monospace font for the prepared-request and response panels, e.g., 'JetBrains Mono, ui-monospace, monospace' */;
   --shadow-elev1: /* e.g., 'none' or '0 1px 2px rgba(0,0,0,0.06)' */;
-  --shadow-elev2: /* drop shadow for the preview pane */;
+  --shadow-elev2: /* drop shadow for the output pane */;
   --spacing-1:    /* base spacing unit, e.g., 4px or 8px */;
   --spacing-2:    /* 2× base */;
   --spacing-3:    /* 3× base */;
@@ -312,90 +449,151 @@ The frontend agent documents (as a comment at the top of `tokens.css`) what mood
 
 The top-level `<App/>` renders in this order, top to bottom:
 
-1. A header bar (~56px tall) with the app title and a "Clear all mappings" button.
-2. A main row containing two equal-width panels:
-   - Left: `<SourcePanel/>` — header "Sources", followed by a vertical list grouped by `dataset`. Each item is a draggable card showing `name` and `sampleValue`.
-   - Right: `<TargetPanel/>` — header "Targets", followed by a vertical list grouped by `schema`. Each item is a drop target showing `name`, `xsdType`, and a "required" indicator if `required === true`.
-   - The two panels are separated by a **24px gutter**.
-   - An SVG overlay (`<MappingLines/>`) is absolutely positioned over the gutter and draws one line per `Mapping`, from the right edge of the source card to the left edge of the target card. Use `--color-line` for unselected, `--color-secondary` for selected.
-3. Below the panels, full-width: `<PreviewPane/>` — header "Preview". Renders one sub-table per loaded dataset, showing the first 3 transformed rows (via `GET /api/preview`). Columns are target field names in the order they appear in the corresponding XSD; cells are values from the transformation. Unmapped targets are omitted (no empty column).
+1. **Header bar** (~56px tall): app title on the left, a "Clear all mappings" button on the right. No confirmation prompt (this is a demo).
+2. **EndpointBar**: a full-width strip containing, left-to-right:
+   - A method dropdown (`GET` / `POST`).
+   - A URL text input (flex-grows to fill).
+   - A **Send** button (primary color).
+   Below this strip, a collapsible **HeadersEditor**: a list of header rows, each with a `name` input, a `value` input, and a remove button; an "Add header" button below the list.
+3. **Main row**: two equal-width panels with a 24px gutter between them, an SVG overlay (`<MappingLines/>`) absolutely positioned over the gutter:
+   - **Left — SourcePanel**: header "Sources" with the **DatasetControls** inside (a "Load sample" dropdown with options `customers`/`orders`, an "Upload CSV" file picker, and a "Clear" button; below, status text showing the loaded dataset name and row count, or "No dataset loaded"). Then a vertical list of source-field cards (one per `SourceField`), each showing `name` and `sampleValue`. Cards are draggable via the HTML5 drag API. When no dataset is loaded, the list is replaced by an empty-state message.
+   - **Right — TargetPanel**: header "Targets" with the **SchemaControls** inside (a "Load sample XSD" dropdown with options `customer`/`order`, an "Upload XSD" file picker, an "Upload JSON example" file picker, and a "Clear" button; below, status text showing `schema.source` and `schema.name`). Then a vertical list of target-field cards (one per `TargetField`), each showing `name`, `fieldType` (when non-null), and a "required" indicator if `required === true`. When `schema.source === "manual"`, a **ManualTargetInput** appears below the list (a text input + "Add field" button → `POST /api/targets`); each manual card also has a small "×" delete button → `DELETE /api/targets/:id`.
+   - **SVG overlay**: draws one line per `Mapping`, from the right edge of the source card to the left edge of the target card. Uses `--color-line` for unselected, `--color-secondary` for selected.
+4. **OutputPane** (full-width, below the panels): header "Prepared Request" with a numeric **row selector** (0 to `rowCount - 1`, defaults to 0; hidden when no dataset). Below the header, three blocks:
+   - **Method + URL** rendered in `--font-mono`.
+   - **Headers** list (the merged `headers` from `PreparedRequest`).
+   - **Body** block in `--font-mono` (pretty-printed JSON for POST; the literal text `(no body)` for GET).
+   The Prepared Request live-updates whenever the dataset, schema, mappings, endpoint, or row index changes (via `POST /api/prepare?row=N`). Below it, a **Response** section that is empty until the user clicks **Send** (in the EndpointBar); after a Send, it renders the response status and body. If the request errored before reaching a response (`status === 0`), render the body as the error message in an error style.
 
 ---
 
 ## §9 — Interaction spec  `[LOCKED]`
 
-**Drag-and-drop.** Drag begins on a `<SourcePanel/>` card via the HTML5 drag API (no third-party DnD library required, but allowed if the frontend agent chooses). On `dragover` of a `<TargetPanel/>` card, the target card highlights with `--color-primary` as a 2px outline. On `drop`, the frontend POSTs to `/api/mappings` with the source and target IDs.
+**Drag-and-drop mapping.** Drag begins on a SourcePanel card via the HTML5 drag API (no third-party DnD library required, but allowed if the frontend agent prefers). On `dragover` of a TargetPanel card, the target card highlights with `--color-primary` as a 2px outline. On `drop`, the frontend `POST`s to `/api/mappings` with `{ sourceId, targetId }`.
 
-**Optimistic update.** When the user drops, the frontend adds the new mapping to local state immediately (with a temporary `id` of `"pending-<sourceId>"`). When the POST returns, the temporary mapping is replaced with the server-returned mapping (which has the real UUID). If the POST fails (non-2xx), the frontend rolls back the optimistic mapping and shows a small inline error near the affected target card.
+**Optimistic update.** On drop, the frontend adds the new mapping to local state immediately with a temporary `id` of `"pending-<sourceId>"`. When the POST returns, the temporary mapping is replaced with the server-returned mapping (real UUID). If the POST fails (non-2xx), the frontend rolls back the optimistic mapping and shows a small inline error near the affected target card. Replace semantics are honored: dropping onto a different target from a source that's already mapped should optimistically remove the old line and add the new one in the same render.
 
-**Selection.** Clicking a mapping line in the SVG overlay selects it (line color → `--color-secondary`). Pressing the `Delete` or `Backspace` key while a line is selected sends `DELETE /api/mappings/:id` and removes the line. Clicking elsewhere deselects.
+**Line selection.** Clicking a mapping line selects it (color → `--color-secondary`). Pressing `Delete` or `Backspace` while a line is selected sends `DELETE /api/mappings/:id` and removes the line. Clicking outside any line deselects.
 
-**Clear-all.** The header's "Clear all mappings" button sends `DELETE /api/mappings` and clears the SVG overlay. No confirmation prompt (this is a demo).
+**Clear-all.** The header's "Clear all mappings" button sends `DELETE /api/mappings` and clears the SVG overlay.
 
-**Preview refresh.** After any successful mapping create/delete, the frontend re-fetches `/api/preview` for each visible dataset. (Naive but acceptable for the demo's scale.)
+**Dataset controls.**
+- "Load sample" select → `POST /api/dataset` with `{ useSample }`.
+- "Upload CSV" file input → `POST /api/dataset` as multipart with `file`.
+- "Clear" → `DELETE /api/dataset`. (Removes all source fields and any mappings pointing at them.)
+
+**Schema controls.**
+- "Load sample XSD" select → `POST /api/schema` with `{ useSample }`.
+- "Upload XSD" → `POST /api/schema` multipart with `file` + `kind=xsd`.
+- "Upload JSON example" → `POST /api/schema` multipart with `file` + `kind=json`.
+- "Clear" → `DELETE /api/schema`. Schema reverts to manual mode (empty); the **ManualTargetInput** becomes visible.
+
+**Manual target add/remove.**
+- Submitting the ManualTargetInput → `POST /api/targets` with `{ name }`. The field appears at the end of the target list.
+- Clicking the "×" on a manual card → `DELETE /api/targets/:id`. Any mappings pointing at it disappear.
+- The ManualTargetInput is hidden when `schema.source !== "manual"`.
+
+**Endpoint config.** Every change to URL, method, or headers issues a `PUT /api/endpoint` with the full new `EndpointConfig`. URL and header-value inputs are debounced ~250ms to avoid one PUT per keystroke; method changes fire immediately.
+
+**Live prepare.** Whenever `dataset`, `schema`, `mappings`, `endpoint`, or the row selector changes, the frontend `POST`s `/api/prepare?row=N` and renders the result in the OutputPane. If `/api/prepare` returns `400 NO_DATASET` or `400 NO_ENDPOINT_URL`, show a friendly inline message instead of the prepared request blocks.
+
+**Send.** The Send button is disabled when `dataset === null` or `endpoint.url === ""`. On click: `POST /api/execute?row=N` (N = current row selector). While the request is in flight, the Send button shows a loading state. On response, the OutputPane renders `response.status` and `response.body`. A non-2xx status (or `status === 0`) is rendered with an error style but is not a UI error toast — it's the actual API response and the user wants to see it.
 
 ---
 
 ## §10 — Out of scope  `[LOCKED]`
 
 **Not built:**
-- Authentication, authorization, users, sessions, login flows.
-- Validation of *semantic* mapping correctness (e.g., the demo will happily let you map `phoneNumber` to `dateOfBirth` — that's the user's problem).
+- Authentication, authorization, users, sessions, login flows. (If the user wants to call an authenticated API, they add the `Authorization` header manually in the HeadersEditor — that's the only "auth" support, and it's just a header.)
+- Validation of *semantic* mapping correctness (the demo will happily let you map `phone_mobile` to a `dateOfBirth` target — that's the user's problem).
 - Undo / redo.
-- Exporting the transformed output to a file (the preview is in-UI only).
-- Multi-user collaboration, websockets, real-time sync.
-- Deep XSD parsing — only the shallow shape described in §7.
-- CSV parsing edge cases — assume well-formed UTF-8 CSV with a header row and no quoted-comma fields beyond what the sample files use. Backend may use a lightweight CSV library (`papaparse`, `csv-parse`, etc.) or hand-roll the parser.
-- Fancy transformations — no type casting, no string formatting, no conditional logic, no expression language, no aggregations. The transformation rule in §1 is the *complete* transformation behavior.
-- Pagination of preview rows beyond the `rows` query parameter (1–10).
-- File uploads (CSVs and XSDs are bundled, not uploaded by the user).
+- Multi-row bulk execute. Each `POST /api/execute` sends exactly one row at a time. No looping over the dataset, no batching, no progress bar.
+- Streaming responses (the response body is read fully into a string before returning).
+- Storing or replaying request history beyond the most-recent execute. The OutputPane only shows the current prepared request and (if executed) the last response.
+- HTTP methods other than `GET` and `POST` for the user-configured endpoint. No `PUT`, `PATCH`, `DELETE`, `HEAD`, etc.
+- JSON Schema documents as schema uploads. JSON uploads are *example* payloads only; the field set comes from the example's top-level keys.
+- Nested target fields. Both the XSD parser and the JSON-example parser are strictly flat — one level of fields, no nesting.
+- Deep XSD parsing. Only the shallow shape in §7. No nested types, no attributes, no choices/alls/groups.
+- CSV parsing edge cases beyond what the sample files exercise. UTF-8, well-formed, no exotic quoting.
+- Multiple datasets or multiple schemas loaded simultaneously. One of each at most.
+- Renaming fields after upload, or editing existing manual fields. Re-upload, or delete + re-add.
+- Fancy transformations: no type casting, no string formatting, no conditionals, no expression language, no aggregations. The value-composition rule in §1 is the *complete* transformation behavior.
+- A SQL storage option (see §6 — locked to JSON file for this version).
 
-**The simple transformation IS in scope** and is the whole point of the app — only the fancy transformation features are out.
+**The simple copy/concat transformation IS in scope** and is the whole point of the app — only the fancy transformation features are out.
 
 ---
 
 ## §11 — Definition of done  `[LOCKED]`
 
-The verifier (see §11 below and `instructions/prompts/verifier.md`) checks each of the following. Each sub-agent should self-check these before declaring "COMPLETE":
+The verifier (`instructions/prompts/verifier.md`) checks these. Each sub-agent should self-check the items in its scope before declaring "COMPLETE".
 
-1. `shared/src/types.ts` matches §3 character-for-character.
-2. `shared/src/index.ts` re-exports everything from `./types`.
-3. `backend/src` and `frontend/src` import `Mapping`, `SourceField`, `TargetField`, `MappingState`, `TransformedRow`, `ApiEnvelope` from `@demo/shared`. They do not redefine these types locally.
-4. All §4 endpoints exist, on port 4000, return the documented envelope shape and status codes.
+1. `shared/src/types.ts` matches §3 character-for-character and exports all thirteen symbols: `HttpMethod` and `TargetFieldSource` (type aliases); `SourceField`, `SourceDataset`, `TargetField`, `TargetSchema`, `Mapping`, `HttpHeader`, `EndpointConfig`, `AppState`, `PreparedRequest`, `ExecutionResult` (interfaces); `ApiEnvelope<T>` (generic type alias).
+2. `shared/src/index.ts` is `export * from "./types";`.
+3. `backend/src` and `frontend/src` import every shared type from `@demo/shared` — never redefined locally.
+4. All §4 endpoints exist on port 4000, return the documented envelope shape and status codes, with CORS allowing `http://localhost:5173` for `GET/POST/PUT/DELETE`.
 5. `POST /api/mappings` with a duplicate `sourceId` replaces (not 409).
-6. Mappings persist across backend restarts (chosen storage from §6 actually works).
-7. `GET /api/preview?dataset=customers&rows=2` returns 2 `TransformedRow`s whose keys are target field `name`s (not `targetId`s).
-8. Frontend `npm run build` succeeds with zero TypeScript errors.
-9. `frontend/src/styles/tokens.css` exists and defines all six §8.1 variables with non-empty values, plus the §8.2 look-and-feel variables.
-10. The end-to-end happy path works in a browser: drag a source onto a target, see a line, see the preview update with that source's value under the target's `name`. Refresh the page, see the mapping persist.
-11. No files contain `auth`, `login`, `validate`, `cast`, `format` as scope-creep features (matches in transformation code referencing the in-scope concat are fine; the verifier human-reviews flagged hits).
+6. `POST /api/dataset` accepts both `{ useSample }` JSON and multipart upload. Same for `POST /api/schema` (with `kind=xsd` and `kind=json`).
+7. `POST /api/targets` is allowed in manual mode and 400-rejects in xsd/json mode with `code: "MANUAL_ONLY"`.
+8. `POST /api/execute` with the sample customers dataset, the sample customer XSD, and mappings (first_name + last_name → displayName, email_primary → contactEmail) produces a `PreparedRequest` whose POST body parses to JSON with `displayName: "Alice Nguyen"` and `contactEmail: "alice.nguyen@example.com"` for row 0, and actually hits the URL.
+9. Switching the endpoint to `GET` reshapes the request: `body === null`, query string contains URL-encoded mapped values.
+10. State persists across backend restart (dataset, schema, mappings, endpoint).
+11. `frontend/src/styles/tokens.css` defines all six §8.1 variables AND all nine §8.2 variables, all non-empty.
+12. `cd frontend && npm run build` completes with zero TypeScript errors.
+13. End-to-end happy path works in a browser: load a sample CSV, load a sample XSD, drag a couple of mappings, configure the endpoint to `http://localhost:4000/api/_echo`, click Send, see the echo response confirming the body shape. Refresh the page — all state survives.
+14. No files contain `auth`, `login`, `validate`, or `cast` as scope-creep features (matches in body-shape checks or transformation code that incidentally use those words are fine on human review; the verifier flags but does not auto-fail).
 
 ---
 
 ## §12 — Integration test scenarios  `[LOCKED]`
 
-The verifier runs these scenarios against the live backend (with the chosen storage from §6 actually populated) and the built frontend bundle.
+These mirror the verifier's live-test scenarios. The verifier runs them against the live backend (with `backend/data/state.json` actually written) and the built frontend bundle.
 
-### Scenario A — Single mapping round-trip
-1. Start backend. `DELETE /api/mappings` to ensure clean state.
-2. `POST /api/mappings` with `{ sourceId: "customers.firstName", targetId: "Customer.givenName" }`.
-3. Expect 201 and a returned `Mapping` with a UUID-shaped `id`, the same `sourceId` and `targetId`, and a parseable `createdAt`.
-4. `GET /api/mappings`. Expect exactly one mapping with the same id.
-5. `GET /api/preview?dataset=customers&rows=2`. Expect 2 rows, each containing key `givenName` with the corresponding first-name value from `samples/customers.csv` (Alice, Bram).
+### Scenario A — Sample dataset + sample XSD schema
+1. Reset: `DELETE /api/dataset`, `DELETE /api/schema`, `DELETE /api/mappings`.
+2. `POST /api/dataset` with `{ "useSample": "customers" }`. Expect 201; `data.name === "customers"`, `data.rowCount >= 3`, every `data.fields[i].id` starts with `"customers."`, and `data.fields[0].sampleValue` is populated from row 0.
+3. `POST /api/schema` with `{ "useSample": "customer" }`. Expect 201; `data.source === "xsd"`, `data.name === "Customer"`, every `data.fields[i].id` starts with `"Customer."`.
+4. `GET /api/state` reflects both.
 
-### Scenario B — Replace semantics
-1. Continuing from Scenario A's state.
-2. `POST /api/mappings` with `{ sourceId: "customers.firstName", targetId: "Customer.familyName" }`.
-3. Expect 201, a new `Mapping`, and a new `id` (the previous mapping's id should no longer appear).
-4. `GET /api/mappings`. Expect exactly one mapping (the new one). The old `Customer.givenName` mapping is gone.
+### Scenario B — Non-trivial mapping + POST execution
+1. Continuing from A's state, find the target field whose `name === "displayName"`. Find the source field ids `customers.first_name` and `customers.last_name`.
+2. `POST /api/mappings` `{ sourceId: "customers.first_name", targetId: "<displayName id>" }`. Expect 201, UUID `id`, parseable `createdAt`.
+3. `POST /api/mappings` `{ sourceId: "customers.last_name", targetId: "<displayName id>" }`. Expect 201 (many-to-one allowed).
+4. `POST /api/mappings` `{ sourceId: "customers.email_primary", targetId: "<contactEmail id>" }`. Expect 201.
+5. `PUT /api/endpoint` `{ url: "http://localhost:4000/api/_echo", method: "POST", headers: [{ name: "X-Demo-Source", value: "verifier" }] }`. Expect 200.
+6. `POST /api/execute`. Expect 200 and an `ExecutionResult` where:
+   - `request.method === "POST"`, `request.url === "http://localhost:4000/api/_echo"`.
+   - `request.body` parses to an object with `displayName === "Alice Nguyen"`, `contactEmail === "alice.nguyen@example.com"`, and **no** key for unmapped targets (e.g. `country`, `enrolledAt`).
+   - `request.headers["X-Demo-Source"] === "verifier"` and a header whose lowercased name is `content-type` starting with `application/json` is present.
+   - `response.status === 200`. Parse `response.body` as JSON: its `method === "POST"`, its echoed `body` equals `request.body`, its echoed headers include `X-Demo-Source`.
 
-### Scenario C — Many-to-one concat
-1. Reset: `DELETE /api/mappings`.
-2. `POST /api/mappings` `{ sourceId: "customers.firstName", targetId: "Customer.givenName" }`.
-3. `POST /api/mappings` `{ sourceId: "customers.lastName", targetId: "Customer.givenName" }`.
-4. `GET /api/preview?dataset=customers&rows=1`. Expect 1 row with `givenName = "Alice Nguyen"` (first name + space + last name).
+### Scenario C — GET method + query string
+1. Continuing from B's state, `PUT /api/endpoint` `{ url: "http://localhost:4000/api/_echo", method: "GET", headers: [] }`.
+2. `POST /api/execute`. Expect 200:
+   - `request.method === "GET"`, `request.body === null`.
+   - `request.url` starts with `"http://localhost:4000/api/_echo?"` and contains URL-encoded `displayName` and `contactEmail` parameters with the same composed values (spaces may encode as `%20` OR `+`).
+   - Parse `response.body` as JSON: its `query.displayName === "Alice Nguyen"`, its `query.contactEmail === "alice.nguyen@example.com"`.
 
-### Scenario D — Persistence across restart
-1. Continuing from Scenario C's state.
-2. Stop the backend process. Restart it.
-3. `GET /api/mappings`. Expect the same two mappings to be present.
+### Scenario D — JSON example schema upload
+1. `DELETE /api/schema`.
+2. `POST /api/schema` as multipart/form-data with a `file` containing the JSON `{ "id": "X", "fullName": "Y", "emailPrimary": "Z" }` and `kind=json`. Expect 201; `data.source === "json"`, `data.fields.length === 3`, field names exactly `id`, `fullName`, `emailPrimary`, every field's `source === "json"`.
+3. `POST /api/mappings` `{ sourceId: "customers.customer_id", targetId: "<id field's id>" }`. Expect 201.
+4. `PUT /api/endpoint` `{ url: "http://localhost:4000/api/_echo", method: "POST", headers: [] }`. `POST /api/execute`. Parse `request.body`: must contain `id === "CUST-1001"`.
+
+### Scenario E — Manual mode + target CRUD
+1. `DELETE /api/schema`. `GET /api/state`: assert `schema.source === "manual"`, `schema.name === "manual"`, `schema.fields.length === 0`.
+2. `POST /api/targets` `{ name: "custom_field_a" }`. Expect 201, returned `TargetField` has UUID `id`, `source: "manual"`, `name: "custom_field_a"`.
+3. `POST /api/targets` `{ name: "custom_field_b" }`. Expect 201.
+4. `POST /api/schema` `{ useSample: "customer" }`. Now schema is XSD again.
+5. `POST /api/targets` `{ name: "rejected" }`. Expect **400** with envelope `{ error: { code: "MANUAL_ONLY", ... } }`.
+
+### Scenario F — Replace semantics
+1. Reset, load `customers` sample + `customer` XSD sample.
+2. `POST /api/mappings` `{ sourceId: "customers.first_name", targetId: "<displayName id>" }`. Capture returned `id` as `mappingA`.
+3. `POST /api/mappings` `{ sourceId: "customers.first_name", targetId: "<contactEmail id>" }`. Capture as `mappingB`. Expect 201; `mappingB.id !== mappingA.id`.
+4. `GET /api/state`. Assert exactly one mapping has `sourceId === "customers.first_name"` and it equals `mappingB`.
+
+### Scenario G — Persistence across restart
+1. Set up: load customers + customer XSD + at least 2 mappings + a `PUT /api/endpoint` with one header.
+2. Stop the backend process cleanly. Restart it.
+3. `GET /api/state`. Assert dataset (including `rowCount`), schema, mappings (same `id`s and `createdAt` timestamps), and endpoint config are all present and equal to the pre-restart state.

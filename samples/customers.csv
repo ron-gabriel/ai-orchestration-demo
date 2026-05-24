@@ -1,6 +1,6 @@
-firstName,lastName,email,phoneNumber,dob
-Alice,Nguyen,alice.nguyen@example.com,+1-415-555-0182,1991-03-14
-Bram,Holst,bram.holst@example.com,+31-20-555-2031,1985-11-02
-Cynthia,Ortega,c.ortega@example.com,+1-303-555-7744,1979-06-25
-Dmitri,Volkov,dmitri@example.io,+7-495-555-0099,2000-01-30
-Esme,Carter,esme.c@example.org,+44-20-7946-0958,1996-08-19
+customer_id,first_name,last_name,email_primary,email_secondary,phone_mobile,phone_home,street_address,city,state,postal_code,country_code,date_of_birth,signup_date,marketing_consent
+CUST-1001,Alice,Nguyen,alice.nguyen@example.com,alice.work@example.com,+1-415-555-0182,,123 Main St,San Francisco,CA,94102,US,1991-03-14,2024-02-08,true
+CUST-1002,Bram,Holst,bram.holst@example.com,,+31-20-555-2031,+31-20-555-2032,Damrak 70,Amsterdam,NH,1012LM,NL,1985-11-02,2024-03-19,false
+CUST-1003,Cynthia,Ortega,c.ortega@example.com,cynthia@example.org,+1-303-555-7744,,1840 Wynkoop St,Denver,CO,80202,US,1979-06-25,2023-11-30,true
+CUST-1004,Dmitri,Volkov,dmitri@example.io,,+7-495-555-0099,,Tverskaya 12,Moscow,MO,125009,RU,2000-01-30,2024-05-22,false
+CUST-1005,Esme,Carter,esme.c@example.org,,+44-20-7946-0958,+44-20-7946-1001,221B Baker St,London,LDN,NW16XE,GB,1996-08-19,2024-01-14,true

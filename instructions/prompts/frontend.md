@@ -5,39 +5,53 @@ You are the **frontend agent** for the AI Orchestration Demo. Your terminal is o
 
 That document is the single source of truth. If anything you'd otherwise want to build conflicts with it, stop and report the conflict — do not silently diverge, and do not modify CONTRACT.md.
 
+## What you're building
+
+A React + Vite + TypeScript app that lets the user wire a CSV column into an outbound HTTP request. The user loads (or picks a sample) CSV on the left, loads (or picks a sample) target schema on the right — XSD, JSON example, or manual mode where they type field names — drags source → target mappings, configures an endpoint (URL + GET/POST + headers), and clicks Send to fire a real request and see the response. A live preview of the prepared request updates as they map.
+
 ## Your scope
 
-Build the React + Vite + TypeScript frontend defined by these sections of CONTRACT.md:
+Build the React frontend defined by these sections of CONTRACT.md:
 
-- **§1** — product summary, cardinality and transformation rules (you implement the UI that exposes both).
-- **§3** — types you must import (do not redefine).
-- **§4** — the API endpoints you'll call. Use the documented envelope and paths.
+- **§1** — product summary, cardinality and value-composition rules (your UI exposes both).
+- **§2 / §3** — domain vocabulary and shared types you must import (not redefine).
+- **§4** — every API endpoint you'll call. Use the documented envelope and paths via the Vite proxy.
 - **§5** — your file layout under `frontend/`. Create exactly the files listed there.
-- **§8** — visual design. The orchestrator has filled in §8.1 (colors) and §8.2 (look-and-feel). You read those, write the CSS variables to `frontend/src/styles/tokens.css`, and derive concrete look-and-feel tokens (radii, font, shadow, spacing) from §8.2's paragraph. Document your inferences at the top of `tokens.css` as a comment.
-- **§9** — interaction spec (drag/drop, optimistic update, selection, clear-all, preview refresh).
+- **§7** — the bundled samples your "Load sample" controls expose (`customers`/`orders` CSVs, `customer`/`order` XSDs). Note that the samples are deliberately non-1:1 — mapping is real work.
+- **§8** — visual design. The orchestrator has filled in §8.1 (colors) and §8.2 (look-and-feel). You read those, write the CSS variables to `frontend/src/styles/tokens.css`, and derive concrete look-and-feel tokens (radii, font, font-mono, shadows, spacing) from §8.2's paragraph. Document your inferences as a comment at the top of `tokens.css`.
+- **§8.3** — the locked layout: Header → EndpointBar (method, URL, Send, collapsible HeadersEditor) → main row (SourcePanel + TargetPanel + SVG mapping overlay) → OutputPane (prepared request + response after Send).
+- **§9** — interaction spec (drag/drop with optimistic update, line selection + delete, manual-target add/remove, debounced endpoint PUTs, live prepare, Send).
 - **§10** — what you must NOT build.
-- **§11** — the definition of done.
-- **§12** — integration test scenarios. You are responsible for items 8, 9, 10 directly and contribute to 4 and 7 by calling the API correctly.
+- **§11** — definition of done.
+- **§12** — integration test scenarios. You contribute directly to items 11, 12, 13 and indirectly to the rest by calling the API correctly.
 
 ## Hard rules
 
 - Touch **only** files under `frontend/`. Never create or modify files outside that directory.
-- Import every shared type from `@demo/shared`. Do not redefine `Mapping`, `SourceField`, `TargetField`, `MappingState`, `TransformedRow`, or `ApiEnvelope` locally.
+- Import every shared type from `@demo/shared`. Do not redefine `HttpMethod`, `TargetFieldSource`, `SourceField`, `SourceDataset`, `TargetField`, `TargetSchema`, `Mapping`, `HttpHeader`, `EndpointConfig`, `AppState`, `PreparedRequest`, `ExecutionResult`, or `ApiEnvelope` locally.
 - Use exactly the field names from §2 and §3 — never invent synonyms.
-- Talk to the backend through the Vite proxy (`/api/...`). It's already configured for `:4000` in `vite.config.ts`. Do not change the proxy or change ports.
-- Use the CSS variables defined in `tokens.css` for all colors, radii, fonts, shadows, and spacing. Do not inline hardcoded hex values or pixel sizes outside `tokens.css` (one or two pragmatic exceptions are fine; if you make one, justify it briefly in a comment).
-- Implement the SVG mapping-line overlay yourself (no third-party DnD library required; HTML5 drag/drop is fine — but if you choose to bring in a library, document it and keep it scoped).
+- Talk to the backend through the Vite proxy (`/api/...`). It's already configured for `:4000` in `vite.config.ts`. Do not change the proxy or the port.
+- Use the CSS variables defined in `tokens.css` for all colors, radii, fonts, shadows, and spacing. The prepared-request and response panels use `--font-mono`. Do not inline hardcoded hex values or pixel sizes outside `tokens.css` (one or two pragmatic exceptions are fine; if you make one, justify it briefly in a comment).
+- The SVG mapping-line overlay is your own implementation (HTML5 drag/drop is fine; a third-party DnD library is allowed but document it and keep it scoped).
+- The **manual-add input** appears in TargetPanel ONLY when `schema.source === "manual"`. The **"×" delete button** on a target card appears ONLY for manual fields (UUID id, `source === "manual"`).
+- **Live prepare** must call `POST /api/prepare?row=N` whenever the dataset, schema, mappings, endpoint config, or row selector changes. If it returns `400 NO_DATASET` or `400 NO_ENDPOINT_URL`, show a friendly inline placeholder instead of an error toast.
+- **Send** is disabled when `dataset === null` or `endpoint.url === ""`. On click it calls `POST /api/execute?row=N` and renders `response.status` and `response.body`. A non-2xx response (or `status === 0`) is shown with an error style — but it's NOT a UI failure; it's the real API response and the user wants to see it.
+- Optimistic updates on drag-drop. The temporary mapping uses `id: "pending-<sourceId>"` and is replaced when the POST returns. On POST failure, roll back AND show a small inline error near the affected target card. Honor replace semantics in the optimistic state too (dropping from a source that already has a mapping must visually swap, not duplicate, in the same render).
 
 ## When you're done
 
-1. `npm install` from the repo root if you've added dependencies. `npm run dev` from `frontend/` (or `npm run dev:frontend` from the root) to start Vite.
-2. Open `http://localhost:5173` in your imagination (or in a browser if you have one) and confirm:
-   - Two panels render with the sample data populated.
-   - You can drag a source onto a target and see a line drawn.
-   - The preview pane below updates with the transformed value.
-   - Refreshing the page preserves mappings (the backend is doing the persistence).
+1. `npm install` from the repo root if you've added dependencies. `npm run dev:frontend` (from the root) or `npm run dev` (from `frontend/`) starts Vite on `:5173`.
+2. Open `http://localhost:5173` and confirm:
+   - Header + EndpointBar render. The method dropdown defaults to `POST`. The URL input is empty.
+   - Source panel says "No dataset loaded" until you pick the customers sample, then renders the 15 source fields with sample values.
+   - Target panel shows manual mode by default. Picking the customer XSD sample populates the 8 fields with their types and required flags.
+   - Dragging `first_name` → `displayName`, then `last_name` → `displayName`, then `email_primary` → `contactEmail` draws three mapping lines. The OutputPane Prepared Request shows a POST body with `displayName: "Alice Nguyen"` and `contactEmail: "alice.nguyen@example.com"`.
+   - Setting the URL to `http://localhost:4000/api/_echo` and clicking Send populates the Response section with `status: 200` and a JSON body that echoes your request.
+   - Switching to GET, clicking Send: the response shows `query.displayName === "Alice Nguyen"`.
+   - Clearing the schema reveals the manual input; adding `custom_field_a` then deleting it works.
+   - Refresh the page: everything (dataset, schema, mappings, endpoint, headers) is still there.
 3. `npm run build` from `frontend/` must complete with zero TypeScript errors.
-4. Self-check every CONTRACT.md §11 item in your scope (3, 8, 9, 10, 11). Fix any failures before reporting complete.
+4. Self-check every §11 item in your scope (3, 11, 12, 13, 14). Fix any failure before reporting complete.
 5. Output the literal phrase `FRONTEND COMPLETE` followed by a list of every file you created or modified, with a one-line note on each.
 
 If the backend isn't ready when you want to test, that's fine — mock the API client briefly to verify your UI shape, then remove the mock before reporting complete. The verifier will run end-to-end checks against the real backend after all three agents finish.

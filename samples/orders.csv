@@ -1,6 +1,6 @@
-orderId,customerEmail,orderDate,totalAmount,status
-ORD-1001,alice.nguyen@example.com,2026-04-12,142.50,SHIPPED
-ORD-1002,bram.holst@example.com,2026-04-15,89.00,PENDING
-ORD-1003,c.ortega@example.com,2026-04-18,1240.75,SHIPPED
-ORD-1004,dmitri@example.io,2026-05-01,55.20,CANCELLED
-ORD-1005,esme.c@example.org,2026-05-09,318.40,DELIVERED
+order_number,customer_email,line_items_count,subtotal_usd,shipping_usd,tax_usd,total_usd,currency,order_status,payment_method,placed_at,shipped_at,delivered_at,carrier,tracking_number,notes
+ORD-2001,alice.nguyen@example.com,3,128.00,9.50,5.00,142.50,USD,SHIPPED,VISA-1234,2026-04-12T10:23:00Z,2026-04-13T08:00:00Z,,UPS,1Z999AA10123456784,Gift wrap requested
+ORD-2002,bram.holst@example.com,1,79.00,10.00,0.00,89.00,EUR,PENDING,IDEAL,2026-04-15T14:11:00Z,,,,,
+ORD-2003,c.ortega@example.com,7,1120.75,75.00,45.00,1240.75,USD,SHIPPED,AMEX-7788,2026-04-18T09:45:00Z,2026-04-19T06:30:00Z,2026-04-22T15:00:00Z,FEDEX,7849-2384-1102,Signature required
+ORD-2004,dmitri@example.io,2,49.20,6.00,0.00,55.20,RUB,CANCELLED,WIRE,2026-05-01T11:00:00Z,,,,,Customer requested cancellation
+ORD-2005,esme.c@example.org,4,288.40,20.00,10.00,318.40,GBP,DELIVERED,MASTERCARD-9911,2026-05-09T16:30:00Z,2026-05-10T07:00:00Z,2026-05-12T11:00:00Z,ROYAL_MAIL,RM4421889GB,

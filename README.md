@@ -4,21 +4,25 @@ A teaching demo: **orchestrate three AI agents in parallel, using a shared `CONT
 
 ## What the app is
 
-A field-mapping + transformation preview tool.
+A **CSV-to-HTTP-request mapping tool**.
 
-- **Left panel** lists *source fields* loaded from sample CSV files.
-- **Right panel** lists *target fields* loaded from sample XSD files.
-- Drag a source onto a target to create a mapping. Many sources can map to one target; each source maps to at most one target.
-- A **preview pane** below the panels shows the first few rows of source data transformed through the current mappings.
-- Mappings persist — to a local JSON file or a SQL database, your choice during the interview.
+- **Left panel:** load a CSV (bundled sample or your own upload) and see one *source field* per column, each showing the value from row 0.
+- **Right panel:** load a target schema (bundled sample XSD, your own XSD upload, an example JSON object upload, or "manual mode" where you type field names one at a time).
+- **Endpoint bar:** type a URL, pick `GET` or `POST`, add any HTTP headers you want.
+- **Map fields** by dragging a source onto a target. Many sources can map to one target (their values join with a space); each source maps to at most one target.
+- **Live preview** below shows the prepared HTTP request — query string for `GET`, JSON body for `POST` — for the currently selected row.
+- **Click Send** to actually fire the request and see the live response below. Point at the bundled `http://localhost:4000/api/_echo` to test without an external service.
+- **State persists** to a local JSON file — refresh the page or restart the backend, and your dataset, schema, mappings, and endpoint config all survive.
+
+The bundled samples are deliberately NOT a 1:1 rename. The customer CSV has 15 columns; the customer XSD has 8 fields, several of which require concatenating multiple CSV columns (`displayName = first_name + last_name`, `addressBlock = street + city + state + postal_code`). Mapping is real work, not just dragging left-to-right.
 
 ## Prerequisites
 
-- Node 20+ and npm.
+- Node 20+ and npm. (Node 20+ is required because the backend uses global `fetch`.)
 - A coding-capable agent (Claude Code, Cursor, Cline, Aider, Codex, etc.).
 - The ability to run **3 to 4 agent sessions in parallel** (three terminals for the parallel build agents, optionally a fourth for the verifier — or you can run the verifier in the same session as the orchestrator).
-- Enough usage quota with your chosen agent for roughly 20–30 minutes of work per agent.
-- *Optional, only if you choose a SQL database for storage:* a running database (Postgres / MySQL / SQL Server / etc.) with a connection string. SQLite needs nothing extra — it writes to a local file. The JSON-file option also needs nothing extra.
+- Enough usage quota with your chosen agent for roughly 5–10 minutes of work per agent.
+- No database or external service is needed. Storage is a local JSON file; the bundled `/api/_echo` endpoint lets you test the Send button without an external API.
 
 ## One-time setup
 
@@ -42,10 +46,10 @@ Open `http://localhost:5173` — you should see a placeholder page. (The backend
 
 1. **Open an agent in this directory.** Whatever you use — `claude` CLI, Cursor, Cline, etc.
 2. **Tell it:** "Read `START.md` and follow the instructions there."
-3. **Answer its questions** — three blocks:
-   - Storage: file-based JSON, or a SQL database (and which provider + how to connect)?
+3. **Answer its questions** — two blocks:
    - Colors: three hex codes (or describe a palette).
    - Look-and-feel: one or two adjectives describing the visual mood.
+   (Storage is no longer interview-fillable; this version of the demo always persists to a local JSON file. See §6 of the contract.)
 4. **Receive four prompts** from the orchestrator under headers `TERMINAL 1 / 2 / 3 / 4`. The first three are for parallel build agents (backend, frontend, shared types). The fourth is for the verifier.
 5. **Open three new terminals**, each in this repo's root directory. In each, start a fresh agent session and paste the corresponding prompt (`TERMINAL 1` into the first, `TERMINAL 2` into the second, `TERMINAL 3` into the third). Let them all run in parallel.
 6. **Wait** for each agent to print its `COMPLETE` line: `BACKEND COMPLETE`, `FRONTEND COMPLETE`, `SHARED COMPLETE`.
@@ -54,7 +58,7 @@ Open `http://localhost:5173` — you should see a placeholder page. (The backend
    ```bash
    npm run dev
    ```
-   Open `http://localhost:5173`. Drag a source field onto a target field. Watch a line appear and the preview pane below update with the transformed value.
+   Open `http://localhost:5173`. From the source panel, load the `customers` sample CSV. From the target panel, load the `customer` sample XSD. Drag `first_name` and then `last_name` onto `displayName`; drag `email_primary` onto `contactEmail`. The Prepared Request below should show a POST body with `{"displayName": "Alice Nguyen", "contactEmail": "alice.nguyen@example.com"}`. Put `http://localhost:4000/api/_echo` in the URL bar and click **Send** — the response section should echo your request back. Refresh the page; everything persists.
 
 ## Run the demo — without CONTRACT.md (the teaching beat)
 
@@ -72,7 +76,8 @@ This is the comparison case. **Make sure to reset the repo first** (see "Reset b
    - The response envelope differs: bare arrays from one agent, `{ data: [...] }` from another.
    - Ports / CORS mismatch: backend on `:3000` while frontend expects `:4000`.
    - Cardinality differs: backend returns 409 on duplicate source; frontend assumes silent replace.
-   - The preview pane renders nothing because the backend never built `/api/preview`.
+   - The Send button does nothing because the backend never built `/api/execute` — or built it with a different shape, or expected the row to be in the request body instead of a query parameter, or chose `PUT` instead of `POST`, etc.
+   - Schema upload disagrees: one agent expected `multipart/form-data`, another expected base64-in-JSON; or `kind` vs `type` vs no discriminator at all between XSD and JSON uploads.
 
 The point isn't *which* of these you hit on any given run. The point is that **without an enforced coordination surface, parallel agents make independent choices that don't compose.** With the contract, they converge. That's the lesson.
 

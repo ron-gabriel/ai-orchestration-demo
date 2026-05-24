@@ -1,14 +1,25 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Target schema for an outbound "Submit Order" request to a fulfillment partner.
+  Intentionally NOT a 1:1 rename of the CSV columns:
+    - grandTotal picks total_usd (not subtotal/shipping/tax)
+    - shipmentInfo requires concatenating carrier + tracking_number
+    - many CSV columns have no target here (subtotal, shipping, tax, payment_method,
+      shipped_at, delivered_at, notes)
+-->
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
            elementFormDefault="qualified">
   <xs:element name="Order">
     <xs:complexType>
       <xs:sequence>
-        <xs:element name="id"          type="xs:string"  minOccurs="1"/>
-        <xs:element name="buyerEmail"  type="xs:string"  minOccurs="1"/>
-        <xs:element name="placedAt"    type="xs:date"    minOccurs="1"/>
-        <xs:element name="total"       type="xs:decimal" minOccurs="1"/>
-        <xs:element name="state"       type="xs:string"  minOccurs="1"/>
+        <xs:element name="orderId"       type="xs:string"   minOccurs="1"/>
+        <xs:element name="buyerEmail"    type="xs:string"   minOccurs="1"/>
+        <xs:element name="itemCount"     type="xs:integer"  minOccurs="1"/>
+        <xs:element name="grandTotal"    type="xs:decimal"  minOccurs="1"/>
+        <xs:element name="currency"      type="xs:string"   minOccurs="1"/>
+        <xs:element name="status"        type="xs:string"   minOccurs="1"/>
+        <xs:element name="placedAt"      type="xs:dateTime" minOccurs="1"/>
+        <xs:element name="shipmentInfo"  type="xs:string"   minOccurs="0"/>
       </xs:sequence>
     </xs:complexType>
   </xs:element>
