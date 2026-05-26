@@ -6,20 +6,23 @@
     - contactEmail picks one of the two emails (or concatenates them)
     - addressBlock requires concatenating street + city + state + postal_code
     - some CSV columns have no target here (email_secondary, phone_home, date_of_birth)
+  Element ORDER is also deliberately shuffled relative to the CSV column
+  order, so the natural mappings cross visually rather than running
+  straight across. This is a demo of the mapping UI, not a real schema.
 -->
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
            elementFormDefault="qualified">
   <xs:element name="Customer">
     <xs:complexType>
       <xs:sequence>
-        <xs:element name="id"                 type="xs:string"  minOccurs="1"/>
+        <xs:element name="enrolledAt"         type="xs:date"    minOccurs="1"/>
         <xs:element name="displayName"        type="xs:string"  minOccurs="1"/>
-        <xs:element name="contactEmail"       type="xs:string"  minOccurs="1"/>
-        <xs:element name="contactPhone"       type="xs:string"  minOccurs="0"/>
         <xs:element name="addressBlock"       type="xs:string"  minOccurs="0"/>
         <xs:element name="country"            type="xs:string"  minOccurs="1"/>
-        <xs:element name="enrolledAt"         type="xs:date"    minOccurs="1"/>
+        <xs:element name="contactEmail"       type="xs:string"  minOccurs="1"/>
+        <xs:element name="id"                 type="xs:string"  minOccurs="1"/>
         <xs:element name="optedIntoMarketing" type="xs:boolean" minOccurs="0"/>
+        <xs:element name="contactPhone"       type="xs:string"  minOccurs="0"/>
       </xs:sequence>
     </xs:complexType>
   </xs:element>

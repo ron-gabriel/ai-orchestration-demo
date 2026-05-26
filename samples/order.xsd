@@ -6,20 +6,23 @@
     - shipmentInfo requires concatenating carrier + tracking_number
     - many CSV columns have no target here (subtotal, shipping, tax, payment_method,
       shipped_at, delivered_at, notes)
+  Element ORDER is also deliberately shuffled relative to the CSV column
+  order, so the natural mappings cross visually rather than running
+  straight across. This is a demo of the mapping UI, not a real schema.
 -->
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
            elementFormDefault="qualified">
   <xs:element name="Order">
     <xs:complexType>
       <xs:sequence>
-        <xs:element name="orderId"       type="xs:string"   minOccurs="1"/>
-        <xs:element name="buyerEmail"    type="xs:string"   minOccurs="1"/>
-        <xs:element name="itemCount"     type="xs:integer"  minOccurs="1"/>
-        <xs:element name="grandTotal"    type="xs:decimal"  minOccurs="1"/>
-        <xs:element name="currency"      type="xs:string"   minOccurs="1"/>
-        <xs:element name="status"        type="xs:string"   minOccurs="1"/>
-        <xs:element name="placedAt"      type="xs:dateTime" minOccurs="1"/>
         <xs:element name="shipmentInfo"  type="xs:string"   minOccurs="0"/>
+        <xs:element name="orderId"       type="xs:string"   minOccurs="1"/>
+        <xs:element name="placedAt"      type="xs:dateTime" minOccurs="1"/>
+        <xs:element name="itemCount"     type="xs:integer"  minOccurs="1"/>
+        <xs:element name="currency"      type="xs:string"   minOccurs="1"/>
+        <xs:element name="grandTotal"    type="xs:decimal"  minOccurs="1"/>
+        <xs:element name="buyerEmail"    type="xs:string"   minOccurs="1"/>
+        <xs:element name="status"        type="xs:string"   minOccurs="1"/>
       </xs:sequence>
     </xs:complexType>
   </xs:element>
