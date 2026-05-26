@@ -60,7 +60,7 @@ Open `http://localhost:5173` — you should see a placeholder page. (The backend
    ```
    Open `http://localhost:5173`. From the source panel, load the `customers` sample CSV. From the target panel, load the `customer` sample XSD. Drag `first_name` and then `last_name` onto `displayName`; drag `email_primary` onto `contactEmail`. The Prepared Request below should show a POST body with `{"displayName": "Alice Nguyen", "contactEmail": "alice.nguyen@example.com"}`. Put `http://localhost:4000/api/_echo` in the URL bar and click **Send** — the response section should echo your request back. Refresh the page; everything persists.
 
-## Run the demo — without CONTRACT.md (the teaching beat)
+## Run the demo without CONTRACT.md
 
 This is the comparison case. **Make sure to reset the repo first** (see "Reset between runs" below).
 
