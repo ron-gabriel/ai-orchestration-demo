@@ -35,9 +35,11 @@ The user flow:
 
 **Value-composition rule.** When the request is prepared, each mapped target field's value is the source value(s) from the chosen row, concatenated with a single space when multiple sources map to that target. Target fields with no mapped sources are **omitted** from the prepared request entirely (no `null`, no empty string). No casting, no formatting, no expression language — just copy-and-concat.
 
-**Request shaping.**
-- `POST`: the prepared body is a flat JSON object `{ targetFieldName: value, ... }`. `Content-Type: application/json` is added automatically (the user's headers can override).
-- `GET`: the prepared URL has a query string `?targetFieldName=value&...` (RFC 3986 percent-encoded; spaces may encode as `%20` or `+`). No request body.
+**Request shaping.** The wire format of a `POST` body is controlled by `EndpointConfig.bodyFormat` (`"json"` or `"xml"`). The format is **auto-set** when a schema is loaded — XSD uploads/samples set it to `"xml"` because XSDs describe XML wire formats, JSON uploads set it to `"json"` — but the user can override it at any time via the EndpointBar toggle (so the field is auto-defaulted, not locked). Clearing the schema (returning to manual mode) leaves `bodyFormat` unchanged.
+
+- `POST` + `bodyFormat: "json"`: the body is a flat JSON object `{ targetFieldName: value, ... }`. `Content-Type: application/json` is added automatically (the user's headers can override, case-insensitive).
+- `POST` + `bodyFormat: "xml"`: the body is a flat XML document `<{schema.name}><{targetFieldName}>value</{targetFieldName}>...</{schema.name}>`. Text content is XML-escaped (`&` → `&amp;`, `<` → `&lt;`, `>` → `&gt;`); element/attribute names are not escaped (they come from the schema and the contract's vocabulary rules, not from user data). `Content-Type: application/xml` is added automatically (user override applies the same way). The XML declaration `<?xml version="1.0" encoding="UTF-8"?>` is NOT added — keep the body lean and let the receiving server infer. No namespaces, no SOAP envelope, no attributes — see §10.
+- `GET` (either `bodyFormat`): the prepared URL has a query string `?targetFieldName=value&...` (RFC 3986 percent-encoded; spaces may encode as `%20` or `+`). No request body. `bodyFormat` is irrelevant for GET.
 
 The bundled samples are deliberately NOT 1:1: the CSVs have many columns; the XSDs and the suggested JSON shapes have fewer, differently-named fields, several of which require concatenation. Mapping is real work, not just dragging left-to-right.
 
@@ -82,6 +84,8 @@ export type HttpMethod = "GET" | "POST";
 
 export type TargetFieldSource = "xsd" | "json" | "manual";
 
+export type BodyFormat = "json" | "xml";
+
 export interface SourceField {
   id: string;            // "<datasetName>.<columnName>", e.g. "customers.first_name"
   dataset: string;       // dataset name, e.g. "customers"
@@ -125,6 +129,7 @@ export interface HttpHeader {
 export interface EndpointConfig {
   url: string;           // empty string on fresh boot — the frontend may render a placeholder
   method: HttpMethod;
+  bodyFormat: BodyFormat; // controls POST body wire format; auto-set on schema load (xsd→xml, json→json), user-overridable
   headers: HttpHeader[];
 }
 
@@ -132,14 +137,14 @@ export interface AppState {
   dataset: SourceDataset | null; // null when no dataset is loaded
   schema: TargetSchema;          // never null — defaults to { source: "manual", name: "manual", fields: [] }
   mappings: Mapping[];
-  endpoint: EndpointConfig;      // never null — defaults to { url: "", method: "POST", headers: [] }
+  endpoint: EndpointConfig;      // never null — defaults to { url: "", method: "POST", bodyFormat: "json", headers: [] }
 }
 
 export interface PreparedRequest {
   method: HttpMethod;
   url: string;                       // for GET: includes the query string. for POST: bare URL.
-  headers: Record<string, string>;   // includes user-configured headers; for POST, "Content-Type": "application/json" is added unless the user already set it (case-insensitive)
-  body: string | null;               // POST: JSON-stringified body. GET: null.
+  headers: Record<string, string>;   // includes user-configured headers; for POST, "Content-Type" is auto-added (application/json for bodyFormat=json, application/xml for bodyFormat=xml) unless the user already set it (case-insensitive)
+  body: string | null;               // POST: serialized body (JSON for bodyFormat=json, XML for bodyFormat=xml). GET: null.
   rowIndex: number;                  // which row of the dataset this request was prepared from (0-based)
 }
 
@@ -216,10 +221,10 @@ Two acceptable request shapes:
 
 Errors: `400 INVALID_BODY`, `400 UNKNOWN_SAMPLE`, `400 UNKNOWN_KIND`, `400 INVALID_SCHEMA` (parse failure).
 
-Side effect: replaces any previously-loaded schema. Mappings whose `targetId` no longer matches any loaded target field are dropped silently.
+Side effect: replaces any previously-loaded schema. Mappings whose `targetId` no longer matches any loaded target field are dropped silently. **Also auto-sets `endpoint.bodyFormat`**: XSD load (sample or upload) sets it to `"xml"`; JSON load sets it to `"json"`. This is a default — the user can override at any time via `PUT /api/endpoint`. (Manual mode does not change `bodyFormat`; see `DELETE /api/schema` below.)
 
 #### `DELETE /api/schema`
-Resets `schema` to `{ source: "manual", name: "manual", fields: [] }`. Mappings that pointed at the prior schema's fields are dropped silently.
+Resets `schema` to `{ source: "manual", name: "manual", fields: [] }`. Mappings that pointed at the prior schema's fields are dropped silently. Does NOT change `endpoint.bodyFormat` — whatever the user last had (or whatever the last schema auto-set) carries over into manual mode, where they can keep tweaking it.
 
 #### `POST /api/targets`
 Allowed only when `schema.source === "manual"`. Otherwise returns `400 MANUAL_ONLY`. On success: appends a new `TargetField` with a server-generated UUID `id`, `source: "manual"`, `schema: "manual"`, `fieldType: null`, `required: false`, and the supplied `name`. The new field is appended to `schema.fields`.
@@ -233,7 +238,7 @@ Allowed only when the matched field has `source === "manual"`. Otherwise `400 MA
 If a `Mapping` already exists with the provided `sourceId`, the backend **deletes the old mapping and creates a new one** (silent replace). Returns `201` with the new mapping. Do NOT return 409. Validate that both `sourceId` and `targetId` exist; otherwise `400 UNKNOWN_FIELD`. Returns `400 NO_DATASET` if no dataset is loaded (no source fields can possibly exist).
 
 #### `PUT /api/endpoint`
-Replaces the entire `EndpointConfig`. Validates: `url` is a string (may be empty — empty signals "not yet configured" and is allowed for partial-fill UX); `method` is `"GET"` or `"POST"`; `headers` is an array of `{ name: string, value: string }` with non-empty `name`s. Otherwise `400 INVALID_BODY`.
+Replaces the entire `EndpointConfig`. Validates: `url` is a string (may be empty — empty signals "not yet configured" and is allowed for partial-fill UX); `method` is `"GET"` or `"POST"`; `bodyFormat` is `"json"` or `"xml"`; `headers` is an array of `{ name: string, value: string }` with non-empty `name`s. Otherwise `400 INVALID_BODY`. The user's explicit choice here overrides any auto-default set by a prior `POST /api/schema` — i.e. the user can upload an XSD and then PUT `bodyFormat: "json"` to send JSON to that XML schema if they really want to.
 
 #### `POST /api/prepare?row=<n>` and `POST /api/execute?row=<n>`
 The `row` query parameter is an integer in `[0, dataset.rowCount - 1]`. If missing, defaults to `0`. Out-of-range values are clamped to the boundary. If no dataset is loaded, both return `400 NO_DATASET`. If `endpoint.url` is empty, both return `400 NO_ENDPOINT_URL`.
@@ -242,9 +247,10 @@ Preparation algorithm (used by both):
 1. Take row `n` of the dataset.
 2. For each `TargetField`, find all mappings with `targetId === field.id`. If none, skip the field. Otherwise: for each such mapping, look up the row value at `SourceField.name`. Concatenate values (in mapping-creation order) with a single space.
 3. Build the request:
-   - `headers`: start from the user-configured `headers` (as a `Record<string, string>` — duplicate `name`s, last write wins, case-insensitive comparison). If method is `POST` and the headers do NOT already contain a key whose lowercased name is `content-type`, add `"Content-Type": "application/json"`.
-   - For `POST`: `body` is the JSON.stringify of the assembled `{ [targetField.name]: value }` object (target fields preserved in `schema.fields` order). `url` is the bare endpoint URL.
-   - For `GET`: `body` is `null`. `url` is the endpoint URL with `?key=value&...` appended, percent-encoded via `encodeURIComponent`. If the assembled object is empty (no mappings produced values), `url` has no `?` suffix at all.
+   - `headers`: start from the user-configured `headers` (as a `Record<string, string>` — duplicate `name`s, last write wins, case-insensitive comparison). If method is `POST` and the headers do NOT already contain a key whose lowercased name is `content-type`, add `"Content-Type": "application/json"` when `bodyFormat === "json"` or `"Content-Type": "application/xml"` when `bodyFormat === "xml"`.
+   - For `POST` + `bodyFormat: "json"`: `body` is `JSON.stringify` of the assembled `{ [targetField.name]: value }` object (target fields preserved in `schema.fields` order). When no mappings produced values, the body is the literal `"{}"`. `url` is the bare endpoint URL.
+   - For `POST` + `bodyFormat: "xml"`: `body` is a string `<{schema.name}><{targetField.name}>{xmlEscape(value)}</{targetField.name}>...</{schema.name}>` with children in `schema.fields` order. `xmlEscape` replaces `&` → `&amp;`, `<` → `&lt;`, `>` → `&gt;` in text content only. When no mappings produced values, the body is the self-closing `<{schema.name}/>`. No XML declaration, no namespaces, no attributes, no whitespace between tags (it's a wire format, not a pretty-printed document — the OutputPane pretty-prints for display). `url` is the bare endpoint URL.
+   - For `GET` (either `bodyFormat`): `body` is `null`. `url` is the endpoint URL with `?key=value&...` appended, percent-encoded via `encodeURIComponent`. If the assembled object is empty (no mappings produced values), `url` has no `?` suffix at all.
 
 For `/api/execute`: after preparing the request, actually fire it (e.g. via Node 20+'s global `fetch`). Capture status and response body text. On transport failure (`fetch` threw), return `response: { status: 0, body: <error message string> }` and still respond `200` with the envelope.
 
@@ -367,7 +373,7 @@ When `dataset` is `null` (no dataset loaded), the on-disk value is `null` and th
 
 **On boot.**
 - If `backend/data/state.json` exists: load it. Drop any mapping whose `sourceId` or `targetId` no longer matches a loaded field (defensive: should not happen if the file is well-formed, but absorbs hand-edits).
-- If it does not exist: initialize to defaults — `dataset: null`, `schema: { source: "manual", name: "manual", fields: [] }`, `mappings: []`, `endpoint: { url: "", method: "POST", headers: [] }`. The file is created on the first state-mutating request.
+- If it does not exist: initialize to defaults — `dataset: null`, `schema: { source: "manual", name: "manual", fields: [] }`, `mappings: []`, `endpoint: { url: "", method: "POST", bodyFormat: "json", headers: [] }`. The file is created on the first state-mutating request.
 
 **No SQL option.** This version of the demo persists only to a local JSON file. (Adding a SQL backend later would require schema design for the dataset rows, which is out of scope for the demo.)
 
@@ -452,6 +458,7 @@ The top-level `<App/>` renders in this order, top to bottom:
 1. **Header bar** (~56px tall): app title on the left, a "Clear all mappings" button on the right. No confirmation prompt (this is a demo).
 2. **EndpointBar**: a full-width strip containing, left-to-right:
    - A method dropdown (`GET` / `POST`).
+   - A **body-format toggle** (`JSON` / `XML`) — visible and enabled only when method is `POST`; hidden (or disabled and greyed) when method is `GET` since GET has no body. The toggle reflects `endpoint.bodyFormat` and PUTs the change on click. When the toggle's current value disagrees with what a fresh schema load would have auto-set (e.g., user has bodyFormat=json while schema.source=xsd), render a subtle hint near the toggle ("XSD usually sends XML — toggle to revert") — informational, not blocking.
    - A URL text input (flex-grows to fill).
    - A **Send** button (primary color).
    Below this strip, a collapsible **HeadersEditor**: a list of header rows, each with a `name` input, a `value` input, and a remove button; an "Add header" button below the list.
@@ -462,7 +469,7 @@ The top-level `<App/>` renders in this order, top to bottom:
 4. **OutputPane** (full-width, below the panels): header "Prepared Request" with a numeric **row selector** (0 to `rowCount - 1`, defaults to 0; hidden when no dataset). Below the header, three blocks:
    - **Method + URL** rendered in `--font-mono`.
    - **Headers** list (the merged `headers` from `PreparedRequest`).
-   - **Body** block in `--font-mono` (pretty-printed JSON for POST; the literal text `(no body)` for GET).
+   - **Body** block in `--font-mono`. For `POST` + `bodyFormat: "json"`: pretty-printed JSON (2-space indent). For `POST` + `bodyFormat: "xml"`: pretty-printed XML (each element on its own line, 2-space indent — the wire body has no whitespace, but the display version does for readability). For `GET`: the literal text `(no body)`.
    The Prepared Request live-updates whenever the dataset, schema, mappings, endpoint, or row index changes (via `POST /api/prepare?row=N`). Below it, a **Response** section that is empty until the user clicks **Send** (in the EndpointBar); after a Send, it renders the response status and body. If the request errored before reaching a response (`status === 0`), render the body as the error message in an error style.
 
 ---
@@ -519,6 +526,9 @@ The top-level `<App/>` renders in this order, top to bottom:
 - Renaming fields after upload, or editing existing manual fields. Re-upload, or delete + re-add.
 - Fancy transformations: no type casting, no string formatting, no conditionals, no expression language, no aggregations. The value-composition rule in §1 is the *complete* transformation behavior.
 - A SQL storage option (see §6 — locked to JSON file for this version).
+- SOAP envelopes, WS-* anything, XML namespaces, XML attributes, processing instructions, CDATA sections, the `<?xml ...?>` declaration in the wire body, or any non-flat XML structure. XML bodies are exactly `<{schema.name}><{field}>text</{field}>...</{schema.name}>` with text-content escaping only. Element/attribute names are not user input and not escaped.
+- Body formats other than `json` and `xml`. No `application/x-www-form-urlencoded`, no `multipart/form-data` outbound, no protocol buffers, no `text/plain`.
+- Auto-detecting body format from a `Content-Type` header the user added manually. `bodyFormat` is the source of truth for the body shape; the auto-added `Content-Type` follows it. If the user sets their own `Content-Type` header, it wins for the wire request but does NOT change how the body was serialized.
 
 **The simple copy/concat transformation IS in scope** and is the whole point of the app — only the fancy transformation features are out.
 
@@ -528,20 +538,22 @@ The top-level `<App/>` renders in this order, top to bottom:
 
 The verifier (`instructions/prompts/verifier.md`) checks these. Each sub-agent should self-check the items in its scope before declaring "COMPLETE".
 
-1. `shared/src/types.ts` matches §3 character-for-character and exports all thirteen symbols: `HttpMethod` and `TargetFieldSource` (type aliases); `SourceField`, `SourceDataset`, `TargetField`, `TargetSchema`, `Mapping`, `HttpHeader`, `EndpointConfig`, `AppState`, `PreparedRequest`, `ExecutionResult` (interfaces); `ApiEnvelope<T>` (generic type alias).
+1. `shared/src/types.ts` matches §3 character-for-character and exports all fourteen symbols: `HttpMethod`, `TargetFieldSource`, `BodyFormat` (type aliases); `SourceField`, `SourceDataset`, `TargetField`, `TargetSchema`, `Mapping`, `HttpHeader`, `EndpointConfig`, `AppState`, `PreparedRequest`, `ExecutionResult` (interfaces); `ApiEnvelope<T>` (generic type alias).
 2. `shared/src/index.ts` is `export * from "./types";`.
 3. `backend/src` and `frontend/src` import every shared type from `@demo/shared` — never redefined locally.
 4. All §4 endpoints exist on port 4000, return the documented envelope shape and status codes, with CORS allowing `http://localhost:5173` for `GET/POST/PUT/DELETE`.
 5. `POST /api/mappings` with a duplicate `sourceId` replaces (not 409).
 6. `POST /api/dataset` accepts both `{ useSample }` JSON and multipart upload. Same for `POST /api/schema` (with `kind=xsd` and `kind=json`).
 7. `POST /api/targets` is allowed in manual mode and 400-rejects in xsd/json mode with `code: "MANUAL_ONLY"`.
-8. `POST /api/execute` with the sample customers dataset, the sample customer XSD, and mappings (first_name + last_name → displayName, email_primary → contactEmail) produces a `PreparedRequest` whose POST body parses to JSON with `displayName: "Alice Nguyen"` and `contactEmail: "alice.nguyen@example.com"` for row 0, and actually hits the URL.
-9. Switching the endpoint to `GET` reshapes the request: `body === null`, query string contains URL-encoded mapped values.
-10. State persists across backend restart (dataset, schema, mappings, endpoint).
-11. `frontend/src/styles/tokens.css` defines all six §8.1 variables AND all nine §8.2 variables, all non-empty.
-12. `cd frontend && npm run build` completes with zero TypeScript errors.
-13. End-to-end happy path works in a browser: load a sample CSV, load a sample XSD, drag a couple of mappings, configure the endpoint to `http://localhost:4000/api/_echo`, click Send, see the echo response confirming the body shape. Refresh the page — all state survives.
-14. No files contain `auth`, `login`, `validate`, or `cast` as scope-creep features (matches in body-shape checks or transformation code that incidentally use those words are fine on human review; the verifier flags but does not auto-fail).
+8. `POST /api/schema { useSample: "customer" }` auto-sets `endpoint.bodyFormat = "xml"`; `POST /api/schema` with a JSON example upload auto-sets `endpoint.bodyFormat = "json"`. `DELETE /api/schema` leaves `bodyFormat` unchanged. `PUT /api/endpoint` accepts and persists any user-chosen `bodyFormat` regardless of `schema.source`.
+9. `POST /api/execute` with the sample customers dataset, the sample customer XSD (bodyFormat auto-set to `xml`), and mappings (first_name + last_name → displayName, email_primary → contactEmail) produces a `PreparedRequest` whose POST body is the exact string `<Customer><displayName>Alice Nguyen</displayName><contactEmail>alice.nguyen@example.com</contactEmail></Customer>` for row 0 (children in `schema.fields` order, unmapped targets absent, no whitespace, no XML declaration). The `Content-Type` header starts with `application/xml`. The request actually hits the URL.
+10. `POST /api/execute` with the same dataset, a JSON-example schema upload (auto-sets bodyFormat to `json`), and at least one mapping produces a POST body that parses as JSON with the mapped target field's `name` as a key. The `Content-Type` header starts with `application/json`.
+11. Switching the endpoint to `GET` reshapes the request: `body === null`, query string contains URL-encoded mapped values, `bodyFormat` is irrelevant for GET.
+12. State persists across backend restart (dataset, schema, mappings, endpoint including `bodyFormat`).
+13. `frontend/src/styles/tokens.css` defines all six §8.1 variables AND all nine §8.2 variables, all non-empty.
+14. `cd frontend && npm run build` completes with zero TypeScript errors.
+15. End-to-end happy path works in a browser: load a sample CSV, load a sample XSD, drag a couple of mappings, confirm the body-format toggle in the EndpointBar shows `XML` and the OutputPane body block shows the XML; configure the endpoint to `http://localhost:4000/api/_echo`, click Send, see the echo response confirming the body shape. Toggle the body format to `JSON` and confirm the OutputPane body block re-renders as JSON. Refresh the page — all state survives, including `bodyFormat`.
+16. No files contain `auth`, `login`, `validate`, or `cast` as scope-creep features (matches in body-shape checks or transformation code that incidentally use those words are fine on human review; the verifier flags but does not auto-fail).
 
 ---
 
@@ -555,30 +567,31 @@ These mirror the verifier's live-test scenarios. The verifier runs them against 
 3. `POST /api/schema` with `{ "useSample": "customer" }`. Expect 201; `data.source === "xsd"`, `data.name === "Customer"`, every `data.fields[i].id` starts with `"Customer."`.
 4. `GET /api/state` reflects both.
 
-### Scenario B — Non-trivial mapping + POST execution
-1. Continuing from A's state, find the target field whose `name === "displayName"`. Find the source field ids `customers.first_name` and `customers.last_name`.
-2. `POST /api/mappings` `{ sourceId: "customers.first_name", targetId: "<displayName id>" }`. Expect 201, UUID `id`, parseable `createdAt`.
-3. `POST /api/mappings` `{ sourceId: "customers.last_name", targetId: "<displayName id>" }`. Expect 201 (many-to-one allowed).
-4. `POST /api/mappings` `{ sourceId: "customers.email_primary", targetId: "<contactEmail id>" }`. Expect 201.
-5. `PUT /api/endpoint` `{ url: "http://localhost:4000/api/_echo", method: "POST", headers: [{ name: "X-Demo-Source", value: "verifier" }] }`. Expect 200.
-6. `POST /api/execute`. Expect 200 and an `ExecutionResult` where:
+### Scenario B — Non-trivial mapping + POST execution (XSD → XML body)
+1. Continuing from A's state, `GET /api/state` and assert `endpoint.bodyFormat === "xml"` (Scenario A's XSD load auto-set it).
+2. Find the target field whose `name === "displayName"`. Find the source field ids `customers.first_name` and `customers.last_name`.
+3. `POST /api/mappings` `{ sourceId: "customers.first_name", targetId: "<displayName id>" }`. Expect 201, UUID `id`, parseable `createdAt`.
+4. `POST /api/mappings` `{ sourceId: "customers.last_name", targetId: "<displayName id>" }`. Expect 201 (many-to-one allowed).
+5. `POST /api/mappings` `{ sourceId: "customers.email_primary", targetId: "<contactEmail id>" }`. Expect 201.
+6. `PUT /api/endpoint` `{ url: "http://localhost:4000/api/_echo", method: "POST", bodyFormat: "xml", headers: [{ name: "X-Demo-Source", value: "verifier" }] }`. Expect 200.
+7. `POST /api/execute`. Expect 200 and an `ExecutionResult` where:
    - `request.method === "POST"`, `request.url === "http://localhost:4000/api/_echo"`.
-   - `request.body` parses to an object with `displayName === "Alice Nguyen"`, `contactEmail === "alice.nguyen@example.com"`, and **no** key for unmapped targets (e.g. `country`, `enrolledAt`).
-   - `request.headers["X-Demo-Source"] === "verifier"` and a header whose lowercased name is `content-type` starting with `application/json` is present.
-   - `response.status === 200`. Parse `response.body` as JSON: its `method === "POST"`, its echoed `body` equals `request.body`, its echoed headers include `X-Demo-Source`.
+   - `request.body` is the exact string `<Customer><displayName>Alice Nguyen</displayName><contactEmail>alice.nguyen@example.com</contactEmail></Customer>` — children in `schema.fields` order (after the reordered XSD, that's `displayName` before `contactEmail`), unmapped targets absent, no whitespace between tags, no XML declaration.
+   - `request.headers["X-Demo-Source"] === "verifier"` and a header whose lowercased name is `content-type` starts with `application/xml`.
+   - `response.status === 200`. Parse `response.body` as JSON (the echo endpoint always returns JSON regardless of input format): its `method === "POST"`, its echoed `body` equals the XML string above, its echoed headers include `X-Demo-Source` and a `Content-Type` starting with `application/xml`.
 
 ### Scenario C — GET method + query string
-1. Continuing from B's state, `PUT /api/endpoint` `{ url: "http://localhost:4000/api/_echo", method: "GET", headers: [] }`.
+1. Continuing from B's state, `PUT /api/endpoint` `{ url: "http://localhost:4000/api/_echo", method: "GET", bodyFormat: "xml", headers: [] }` (bodyFormat is required in the PUT body even though GET ignores it).
 2. `POST /api/execute`. Expect 200:
    - `request.method === "GET"`, `request.body === null`.
-   - `request.url` starts with `"http://localhost:4000/api/_echo?"` and contains URL-encoded `displayName` and `contactEmail` parameters with the same composed values (spaces may encode as `%20` OR `+`).
+   - `request.url` starts with `"http://localhost:4000/api/_echo?"` and contains URL-encoded `displayName` and `contactEmail` parameters with the same composed values (spaces may encode as `%20` OR `+`). Query params appear in `schema.fields` order.
    - Parse `response.body` as JSON: its `query.displayName === "Alice Nguyen"`, its `query.contactEmail === "alice.nguyen@example.com"`.
 
-### Scenario D — JSON example schema upload
-1. `DELETE /api/schema`.
-2. `POST /api/schema` as multipart/form-data with a `file` containing the JSON `{ "id": "X", "fullName": "Y", "emailPrimary": "Z" }` and `kind=json`. Expect 201; `data.source === "json"`, `data.fields.length === 3`, field names exactly `id`, `fullName`, `emailPrimary`, every field's `source === "json"`.
+### Scenario D — JSON example schema upload (JSON body)
+1. `DELETE /api/schema`. `GET /api/state`: assert `endpoint.bodyFormat` is unchanged (still `"xml"` from Scenarios A/B — delete does NOT reset it).
+2. `POST /api/schema` as multipart/form-data with a `file` containing the JSON `{ "id": "X", "fullName": "Y", "emailPrimary": "Z" }` and `kind=json`. Expect 201; `data.source === "json"`, `data.fields.length === 3`, field names exactly `id`, `fullName`, `emailPrimary`, every field's `source === "json"`. Then `GET /api/state` and assert `endpoint.bodyFormat === "json"` (the JSON upload auto-set it).
 3. `POST /api/mappings` `{ sourceId: "customers.customer_id", targetId: "<id field's id>" }`. Expect 201.
-4. `PUT /api/endpoint` `{ url: "http://localhost:4000/api/_echo", method: "POST", headers: [] }`. `POST /api/execute`. Parse `request.body`: must contain `id === "CUST-1001"`.
+4. `PUT /api/endpoint` `{ url: "http://localhost:4000/api/_echo", method: "POST", bodyFormat: "json", headers: [] }`. `POST /api/execute`. Parse `request.body` as JSON: must contain `id === "CUST-1001"`. `request.headers` content-type starts with `application/json`.
 
 ### Scenario E — Manual mode + target CRUD
 1. `DELETE /api/schema`. `GET /api/state`: assert `schema.source === "manual"`, `schema.name === "manual"`, `schema.fields.length === 0`.
@@ -594,6 +607,11 @@ These mirror the verifier's live-test scenarios. The verifier runs them against 
 4. `GET /api/state`. Assert exactly one mapping has `sourceId === "customers.first_name"` and it equals `mappingB`.
 
 ### Scenario G — Persistence across restart
-1. Set up: load customers + customer XSD + at least 2 mappings + a `PUT /api/endpoint` with one header.
+1. Set up: load customers + customer XSD (auto-sets bodyFormat=xml) + at least 2 mappings + a `PUT /api/endpoint` with one header (re-include `bodyFormat: "xml"` in the PUT body since the full config is required).
 2. Stop the backend process cleanly. Restart it.
-3. `GET /api/state`. Assert dataset (including `rowCount`), schema, mappings (same `id`s and `createdAt` timestamps), and endpoint config are all present and equal to the pre-restart state.
+3. `GET /api/state`. Assert dataset (including `rowCount`), schema, mappings (same `id`s and `createdAt` timestamps), and endpoint config — including `bodyFormat === "xml"` — are all present and equal to the pre-restart state.
+
+### Scenario H — User overrides auto-set bodyFormat
+1. Reset, load `customers` sample + `customer` XSD sample. `GET /api/state`: assert `endpoint.bodyFormat === "xml"`.
+2. `PUT /api/endpoint` `{ url: "http://localhost:4000/api/_echo", method: "POST", bodyFormat: "json", headers: [] }`. Expect 200; the body's `bodyFormat` echoes back as `"json"`.
+3. `POST /api/mappings` `{ sourceId: "customers.first_name", targetId: "<displayName id>" }`. `POST /api/execute`. Parse `request.body` as JSON: must contain `displayName === "Alice"`. `request.headers` content-type starts with `application/json`. (Proves the user's PUT override beats the XSD auto-default.)

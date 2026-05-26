@@ -7,9 +7,9 @@ You have the smallest scope of the three — but it's the most load-bearing. The
 
 ## Your scope
 
-Make `shared/src/types.ts` export **character-for-character** the TypeScript block in §3. That block defines thirteen symbols:
+Make `shared/src/types.ts` export **character-for-character** the TypeScript block in §3. That block defines fourteen symbols:
 
-- Type aliases: `HttpMethod`, `TargetFieldSource`
+- Type aliases: `HttpMethod`, `TargetFieldSource`, `BodyFormat`
 - Interfaces: `SourceField`, `SourceDataset`, `TargetField`, `TargetSchema`, `Mapping`, `HttpHeader`, `EndpointConfig`, `AppState`, `PreparedRequest`, `ExecutionResult`
 - Generic type alias: `ApiEnvelope<T>`
 
@@ -32,7 +32,7 @@ That's it. There is no other work.
 3. Self-check:
    - `shared/src/types.ts` matches CONTRACT.md §3 character-for-character (re-read side by side).
    - `shared/src/index.ts` is `export * from "./types";` and nothing else.
-   - All thirteen symbols are exported (use `grep -E '^export' shared/src/types.ts` and count).
+   - All fourteen symbols are exported (use `grep -E '^export' shared/src/types.ts` and count).
 4. Output the literal phrase `SHARED COMPLETE` followed by the two file paths you wrote.
 
 This task should take you only a few minutes. The point of running it as a separate agent — rather than baking the types into one of the other agents — is to demonstrate that *even tiny scopes* benefit from clear contract-driven boundaries.

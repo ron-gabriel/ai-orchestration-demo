@@ -21,7 +21,7 @@ Run each check in order. For each: **PASS**, **FAIL → FIXED** (you patched it)
 
 ### Static checks
 
-1. **Type parity.** Read `shared/src/types.ts`. Compare against CONTRACT.md §3, char-for-char. Any drift (extra fields, renamed fields, type changes, missing exports, missing types — `SourceField`, `TargetField`, `Mapping`, `SourceDataset`, `TargetSchema`, `HttpHeader`, `HttpMethod`, `EndpointConfig`, `AppState`, `PreparedRequest`, `ExecutionResult`, `ApiEnvelope`) is a fail.
+1. **Type parity.** Read `shared/src/types.ts`. Compare against CONTRACT.md §3, char-for-char. Any drift (extra fields, renamed fields, type changes, missing exports, missing types — `SourceField`, `TargetField`, `Mapping`, `SourceDataset`, `TargetSchema`, `HttpHeader`, `HttpMethod`, `BodyFormat`, `EndpointConfig` (must include the `bodyFormat: BodyFormat` field), `AppState`, `PreparedRequest`, `ExecutionResult`, `ApiEnvelope`) is a fail.
 2. **Re-export.** `shared/src/index.ts` is `export * from "./types";` (whitespace-tolerant).
 3. **No local redefinitions.** Grep `backend/src` and `frontend/src` for re-declarations of any shared type from §3. The only legal occurrences are inside `import` statements from `@demo/shared`.
 4. **Frontend type check.** `cd frontend && npm run build`. Zero TypeScript errors.
@@ -43,33 +43,34 @@ curl -X DELETE http://localhost:4000/api/mappings
 2. `POST /api/schema` with `{ "useSample": "customer" }`. Assert 201, `data.source === "xsd"`, `data.name === "Customer"`, `data.fields[].id` follows `"Customer.<element>"` shape, `data.fields` non-empty.
 3. `GET /api/state`. Assert `dataset` and `schema` reflect what was loaded.
 
-### Scenario B — Non-trivial mapping + POST execution
-1. From Scenario A's state, find the `id` of the target field whose `name === "displayName"`. Find the source IDs `customers.first_name` and `customers.last_name`.
-2. `POST /api/mappings` with `{ sourceId: "customers.first_name", targetId: "<displayName id>" }`. Assert 201, returned `Mapping` has a UUID-shaped `id`, the same `sourceId` and `targetId`, and a parseable `createdAt`.
-3. `POST /api/mappings` with `{ sourceId: "customers.last_name", targetId: "<displayName id>" }`. Assert 201. (This proves many-to-one is allowed onto the right.)
-4. `POST /api/mappings` with `{ sourceId: "customers.email_primary", targetId: "<contactEmail id>" }`. 201.
-5. `PUT /api/endpoint` with body `{ "url": "http://localhost:4000/api/_echo", "method": "POST", "headers": [{"name": "X-Demo-Source", "value": "verifier"}] }`. Assert 200.
-6. `POST /api/execute` with empty body. Assert 200, envelope contains `ExecutionResult`:
+### Scenario B — Non-trivial mapping + POST execution (XSD → XML body)
+1. `GET /api/state` and assert `endpoint.bodyFormat === "xml"` — Scenario A's XSD load should have auto-set it.
+2. From Scenario A's state, find the `id` of the target field whose `name === "displayName"`. Find the source IDs `customers.first_name` and `customers.last_name`.
+3. `POST /api/mappings` with `{ sourceId: "customers.first_name", targetId: "<displayName id>" }`. Assert 201, returned `Mapping` has a UUID-shaped `id`, the same `sourceId` and `targetId`, and a parseable `createdAt`.
+4. `POST /api/mappings` with `{ sourceId: "customers.last_name", targetId: "<displayName id>" }`. Assert 201. (This proves many-to-one is allowed onto the right.)
+5. `POST /api/mappings` with `{ sourceId: "customers.email_primary", targetId: "<contactEmail id>" }`. 201.
+6. `PUT /api/endpoint` with body `{ "url": "http://localhost:4000/api/_echo", "method": "POST", "bodyFormat": "xml", "headers": [{"name": "X-Demo-Source", "value": "verifier"}] }`. Assert 200.
+7. `POST /api/execute` with empty body. Assert 200, envelope contains `ExecutionResult`:
    - `request.method === "POST"`
    - `request.url === "http://localhost:4000/api/_echo"`
-   - `request.body` is a non-null JSON string. Parse it: it must be an object whose `displayName` key equals `"Alice Nguyen"` (concat of row 0's first_name + last_name, single space) and whose `contactEmail` key equals `"alice.nguyen@example.com"`. Target fields with no source mapped (e.g. `country`, `enrolledAt`) must be absent from the body.
-   - `request.headers["X-Demo-Source"] === "verifier"` and a `Content-Type` header starting with `application/json` is present.
+   - `request.body` is the exact string `<Customer><displayName>Alice Nguyen</displayName><contactEmail>alice.nguyen@example.com</contactEmail></Customer>` — children in `schema.fields` order (post-XSD-reorder that's `displayName` then `contactEmail`), unmapped targets like `country`/`enrolledAt`/`addressBlock` absent, no whitespace between tags, no XML declaration.
+   - `request.headers["X-Demo-Source"] === "verifier"` and a `Content-Type` header (case-insensitive name) starting with `application/xml` is present.
    - `response.status === 200`
-   - Parse `response.body` as JSON (it's `/api/_echo`'s payload). Its `method` is `"POST"`, its `body` (the echoed raw body) equals `request.body`, its `headers` includes `X-Demo-Source`.
+   - Parse `response.body` as JSON (the echo endpoint always returns JSON regardless of what the request body was). Its `method` is `"POST"`, its `body` equals the XML string above, its `headers` includes `X-Demo-Source` and a `Content-Type` starting with `application/xml`.
 
 ### Scenario C — GET method + query string
-1. From Scenario B's state, `PUT /api/endpoint` with `{ "url": "http://localhost:4000/api/_echo", "method": "GET", "headers": [] }`.
+1. From Scenario B's state, `PUT /api/endpoint` with `{ "url": "http://localhost:4000/api/_echo", "method": "GET", "bodyFormat": "xml", "headers": [] }` (`bodyFormat` is required in the PUT body even though GET ignores it).
 2. `POST /api/execute`. Assert 200:
    - `request.method === "GET"`
    - `request.body === null`
-   - `request.url` starts with `"http://localhost:4000/api/_echo?"` and contains URL-encoded `displayName=Alice%20Nguyen` (or `displayName=Alice+Nguyen` — both are valid encodings; accept either) and `contactEmail=alice.nguyen%40example.com`.
+   - `request.url` starts with `"http://localhost:4000/api/_echo?"` and contains URL-encoded `displayName=Alice%20Nguyen` (or `displayName=Alice+Nguyen` — both are valid encodings; accept either) and `contactEmail=alice.nguyen%40example.com`. Params appear in `schema.fields` order.
    - Parse `response.body` as JSON. Its `query.displayName === "Alice Nguyen"` (decoded) and `query.contactEmail === "alice.nguyen@example.com"`.
 
-### Scenario D — JSON schema upload
-1. `DELETE /api/schema`.
-2. Construct a flat JSON example: `{ "id": "X", "fullName": "Y", "emailPrimary": "Z" }`. Upload it via `POST /api/schema` as multipart/form-data with fields `file` (the JSON file or in-memory bytes) and `kind=json`. Assert 201, `data.source === "json"`, `data.fields.length === 3`, field names are exactly `id`, `fullName`, `emailPrimary`, each with `source === "json"`.
+### Scenario D — JSON schema upload (auto-sets bodyFormat = json)
+1. `DELETE /api/schema`. `GET /api/state` and assert `endpoint.bodyFormat` is **unchanged** (still `"xml"` from B — `DELETE /api/schema` does not reset the body format).
+2. Construct a flat JSON example: `{ "id": "X", "fullName": "Y", "emailPrimary": "Z" }`. Upload it via `POST /api/schema` as multipart/form-data with fields `file` (the JSON file or in-memory bytes) and `kind=json`. Assert 201, `data.source === "json"`, `data.fields.length === 3`, field names are exactly `id`, `fullName`, `emailPrimary`, each with `source === "json"`. Then `GET /api/state` and assert `endpoint.bodyFormat === "json"` — the JSON upload auto-set it.
 3. `POST /api/mappings` with `{ sourceId: "customers.customer_id", targetId: "<id field's id>" }`. 201.
-4. `PUT /api/endpoint` with `{ "url": "http://localhost:4000/api/_echo", "method": "POST", "headers": [] }`. `POST /api/execute`. Parse `request.body`: it must contain the key `id` with value `"CUST-1001"` (row 0 of customers.csv).
+4. `PUT /api/endpoint` with `{ "url": "http://localhost:4000/api/_echo", "method": "POST", "bodyFormat": "json", "headers": [] }`. `POST /api/execute`. Parse `request.body` as JSON: it must contain the key `id` with value `"CUST-1001"` (row 0 of customers.csv). `request.headers` content-type starts with `application/json`.
 
 ### Scenario E — Manual mode + target field CRUD
 1. `DELETE /api/schema`. `GET /api/state`; assert `schema.source === "manual"`, `schema.name === "manual"`, `schema.fields.length === 0`.
@@ -85,13 +86,18 @@ curl -X DELETE http://localhost:4000/api/mappings
 4. `GET /api/state`. Assert exactly ONE mapping exists for `sourceId === "customers.first_name"` and it equals `mappingB` (the first was silently replaced).
 
 ### Scenario G — Persistence across restart
-1. Set up: customers + customer XSD + at least 2 mappings + an endpoint with one header.
+1. Set up: customers + customer XSD (auto-sets bodyFormat=xml) + at least 2 mappings + a `PUT /api/endpoint` with one header (include `bodyFormat: "xml"` in the PUT body since the full config is required).
 2. Stop the backend process. Wait for it to exit cleanly. Restart it.
-3. `GET /api/state`. Assert dataset, schema, mappings, and endpoint config all present and equal to the pre-restart state (mapping `id`s and `createdAt` timestamps survive; UUIDs are stable).
+3. `GET /api/state`. Assert dataset, schema, mappings, and endpoint config — including `bodyFormat === "xml"` — all present and equal to the pre-restart state (mapping `id`s and `createdAt` timestamps survive; UUIDs are stable).
 
-### Scenario H — Frontend smoke (optional but recommended)
-1. With the backend running, `npm run dev:frontend` and open `http://localhost:5173`. Confirm: no console errors on load, the source and target panels render, the endpoint bar is present.
-2. Drag a source card onto a target card; confirm a line is drawn and `GET /api/state` shows the new mapping. (If you don't have a browser available, this check is BLOCKED — note it in the report.)
+### Scenario H — User overrides auto-set bodyFormat
+1. Reset, load `customers` sample + `customer` XSD sample. `GET /api/state` and assert `endpoint.bodyFormat === "xml"`.
+2. `PUT /api/endpoint` with `{ "url": "http://localhost:4000/api/_echo", "method": "POST", "bodyFormat": "json", "headers": [] }`. Assert 200; returned envelope's `data.bodyFormat === "json"`.
+3. `POST /api/mappings` `{ sourceId: "customers.first_name", targetId: "<displayName id>" }`. `POST /api/execute`. Parse `request.body` as JSON: must contain `displayName === "Alice"`. `request.headers` content-type starts with `application/json`. (Proves the user's PUT override beats the XSD auto-default.)
+
+### Scenario I — Frontend smoke (optional but recommended)
+1. With the backend running, `npm run dev:frontend` and open `http://localhost:5173`. Confirm: no console errors on load, the source and target panels render, the EndpointBar (URL + method + body-format toggle + Send) is present.
+2. Drag a source card onto a target card; confirm a line is drawn and `GET /api/state` shows the new mapping. Loading the customer XSD sample should flip the body-format toggle to `XML` and re-render the OutputPane body block as XML. Clicking the toggle to `JSON` should re-render as JSON. (If you don't have a browser available, this check is BLOCKED — note it in the report.)
 
 ## Report
 
@@ -110,13 +116,14 @@ Output a markdown checklist like:
 
 ### Live
 - [x] A. Sample dataset + schema — PASS
-- [x] B. Non-trivial POST mapping — PASS
+- [x] B. Non-trivial POST mapping (XSD → XML body) — PASS
 - [ ] C. GET query string — FAIL → FIXED (backend used `+` for space encoding; the contract permits both, no fix needed) → PASS
-- [x] D. JSON schema upload — PASS
+- [x] D. JSON schema upload (auto bodyFormat=json) — PASS
 - [x] E. Manual mode CRUD — PASS
 - [x] F. Replace semantics — PASS
-- [x] G. Persistence — PASS
-- [-] H. Frontend smoke — BLOCKED (no browser available in this environment)
+- [x] G. Persistence (including bodyFormat) — PASS
+- [x] H. User overrides auto-set bodyFormat — PASS
+- [-] I. Frontend smoke — BLOCKED (no browser available in this environment)
 ```
 
 Then a one-paragraph summary, then the literal phrase `VERIFIER COMPLETE`.

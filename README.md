@@ -8,7 +8,7 @@ A **CSV-to-HTTP-request mapping tool**.
 
 - **Left panel:** load a CSV (bundled sample or your own upload) and see one *source field* per column, each showing the value from row 0.
 - **Right panel:** load a target schema (bundled sample XSD, your own XSD upload, an example JSON object upload, or "manual mode" where you type field names one at a time).
-- **Endpoint bar:** type a URL, pick `GET` or `POST`, add any HTTP headers you want.
+- **Endpoint bar:** type a URL, pick `GET` or `POST`, pick a body format (`JSON` or `XML` — auto-set when you load a schema: XSDs default to XML, JSON examples default to JSON, and you can override either way), add any HTTP headers you want.
 - **Map fields** by dragging a source onto a target. Many sources can map to one target (their values join with a space); each source maps to at most one target.
 - **Live preview** below shows the prepared HTTP request — query string for `GET`, JSON body for `POST` — for the currently selected row.
 - **Click Send** to actually fire the request and see the live response below. Point at the bundled `http://localhost:4000/api/_echo` to test without an external service.
